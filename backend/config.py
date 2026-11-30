@@ -13,6 +13,7 @@ DOWNLOAD_WORKERS = max(1, min(3, int(os.getenv("CAT_DOWNLOAD_WORKERS", 3))))
 USER_AGENT = os.getenv("CAT_USER_AGENT", "CatPNGCollector/1.0 (local photo review; Python/httpx)")
 DEFAULT_LIMIT = 300
 UNKNOWN_LICENSE = "授权未明确"
+LOCAL_UPLOAD_LICENSE = "本地上传授权"
 
 KEYWORDS = [
     "Cat PNG transparent", "Cute cat transparent", "Kitten PNG", "Orange tabby cat",

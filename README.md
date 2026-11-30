@@ -69,7 +69,7 @@ Docker 将数据库和素材放在 `cat_database`、`cat_storage` 命名卷。�
 | Space / B / Z | 放大 / 切换预览背景 / 撤销 |
 | 1–5 / Esc | 评星 / 退出 |
 
-导出可按供应方声明的许可过滤。ZIP 中包含 PNG、轻量 WebP、缩略图、`cats.json`、保留各来源的 `credits.json` 和带编号的 `contact-sheet.jpg`。本地导入及无法确认许可的记录会保留授权未明确状态。
+导出可按许可过滤。ZIP 中包含 PNG、轻量 WebP、缩略图、`cats.json`、保留各来源的 `credits.json` 和带编号的 `contact-sheet.jpg`。本地导入默认使用「本地上传授权」，采集来源缺少许可时标记为「授权未明确」。
 
 ## 抽卡程序接入
 
@@ -98,6 +98,8 @@ Docker 将数据库和素材放在 `cat_database`、`cat_storage` 命名卷。�
 管理接口可用 `GET /api/assets?view=selected&stars=5&artStyle=full_art` 查询已入池的 5 星满版。向 `POST /api/import` 上传时，将文件放入 multipart 的 `files`，并在 `metadata` 表单项传入 JSON，例如 `{"artStyle":"full_art","rating":5,"status":"selected"}`。
 
 批次里的任何卡位缺素材时，整次请求返回 HTTP 409，`detail.code` 为 `INSUFFICIENT_POOL`，`detail.shortages` 给出请求的星级或稀有度、需要数量和可用数量。调用方决定概率和缺货处理。401 表示令牌缺失或无效，422 表示参数格式错误。接口读取当前卡池，每次调用不会扣库存或写入抽卡历史。
+
+本地导入的默认授权在 `sources` 中以 `license: "本地上传授权"` 和 `license_status: "declared"` 下发。接入方若按授权名称维护允许列表，可加入「本地上传授权」以接收本地上传的素材。
 
 ### 给抽卡项目的接入提示词
 

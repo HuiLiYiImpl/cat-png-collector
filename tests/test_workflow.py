@@ -314,11 +314,11 @@ class WorkflowTest(unittest.TestCase):
             self.assertEqual(client.post("/api/export", json={"licenses": ["CC0"]}).status_code, 422)
             all_cats, all_sources = self.export(client, [])
             self.assertEqual({cat["id"] for cat in all_cats}, {reference["id"], hires["id"]})
-            self.assertTrue(any(src["licenseStatus"] == "unknown" for item in all_sources for src in item["sources"]))
+            self.assertTrue(all(src["licenseStatus"] == "declared" for item in all_sources for src in item["sources"]))
             licensed, credits = self.export(client, ["CC BY 4.0"])
             self.assertEqual([cat["id"] for cat in licensed], [reference["id"]])
             self.assertEqual(licensed[0]["source"]["author"], "Fixture Author")
-            self.assertEqual([src["licenseStatus"] for src in credits[0]["sources"]], ["declared", "unknown"])
+            self.assertEqual([src["license"] for src in credits[0]["sources"]], ["CC BY 4.0", "本地上传授权"])
             with self.subTest("draw integration"):
                 self.exercise_draw_api(client, reference, hires)
             self.assertEqual(client.patch("/api/sources/fixture", json={"enabled": False}).status_code, 200)
@@ -396,6 +396,27 @@ class WorkflowTest(unittest.TestCase):
             self.assertEqual([(item["id"], item["hasAlpha"]) for item in legacy_cards], [(legacy["id"], False)])
             cats, _ = self.export(client, [])
             self.assertTrue(all(cat["artStyle"] == "full_art" and cat["hasAlpha"] is False for cat in cats))
+
+    def test_default_license_only_applies_to_local_sources(self):
+        with TestClient(self.main.app) as client:
+            (asset,) = self.import_images(client, [("抠图.png", fixtures()[0])], rating=5, status="selected")
+            self.assertEqual(asset["sources"][0]["license"], "本地上传授权")
+
+        with closing(sqlite3.connect(self.data / "cats.db")) as conn, conn:
+            conn.execute(
+                "INSERT INTO asset_sources(asset_id,website,page_url,image_url,author,license,license_url) "
+                "VALUES(?,?,?,?,?,?,?)", (asset["id"], "fixture", "", "", "", "", ""),
+            )
+        with TestClient(self.main.app) as client:
+            overview = client.get("/api/overview").json()
+            filters = {item["value"]: item["count"] for item in overview["filters"]["licenses"]}
+            self.assertEqual(filters, {"本地上传授权": 1, "授权未明确": 1})
+            response = client.post("/integration/v1/draw", headers=self.integration_headers,
+                                   json={"slots": [5], "licenses": ["本地上传授权"]})
+            self.assertEqual(response.status_code, 200)
+            sources = response.json()["items"][0]["sources"]
+            self.assertEqual([(src["website"], src["license"], src["license_status"]) for src in sources],
+                             [("local", "本地上传授权", "declared"), ("fixture", "", "unknown")])
 
     def test_lossy_cutout_webp_preserves_alpha(self):
         size = (1800, 1500)

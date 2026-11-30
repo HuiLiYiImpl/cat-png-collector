@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from backend.config import UNKNOWN_LICENSE
+from backend.config import LOCAL_UPLOAD_LICENSE, UNKNOWN_LICENSE
 from backend.services.deduplicator import is_similar
 from backend.services.validator import InvalidImage
 
@@ -29,6 +29,7 @@ SORTS = {
 }
 ART_STYLE_SQL = ("COALESCE(json_extract(measurements,'$.artStyle'), CASE "
                  "WHEN json_extract(measurements,'$.original_format')='JPEG' THEN 'full_art' ELSE 'cutout' END)")
+SOURCE_LICENSE_SQL = "CASE WHEN website='local' AND license='' THEN ? ELSE license END"
 
 
 def now():
@@ -87,8 +88,8 @@ class Database:
             indexed = {item["id"]: item["sources"] for item in items[start:start + 500]}
             params = ",".join("?" for _ in indexed)
             for src in self.read(
-                f"SELECT asset_id,website,page_url,image_url,author,license,license_url "
-                f"FROM asset_sources WHERE asset_id IN ({params}) ORDER BY id", list(indexed)
+                f"SELECT asset_id,website,page_url,image_url,author,{SOURCE_LICENSE_SQL} AS license,license_url "
+                f"FROM asset_sources WHERE asset_id IN ({params}) ORDER BY id", [LOCAL_UPLOAD_LICENSE, *indexed]
             ):
                 source = dict(src)
                 indexed[source.pop("asset_id")].append(source)
@@ -143,9 +144,9 @@ class Database:
             "SELECT website AS value,COUNT(DISTINCT asset_id) AS count FROM asset_sources "
             "GROUP BY website ORDER BY count DESC,value")]
         filters["licenses"] = [dict(r) for r in self.read(
-            "SELECT COALESCE(NULLIF(license,''),?) AS value,COUNT(DISTINCT asset_id) AS count "
+            f"SELECT COALESCE(NULLIF({SOURCE_LICENSE_SQL},''),?) AS value,COUNT(DISTINCT asset_id) AS count "
             "FROM asset_sources JOIN assets ON assets.id=asset_id WHERE status='selected' "
-            "GROUP BY value ORDER BY count DESC,value", (UNKNOWN_LICENSE,))]
+            "GROUP BY value ORDER BY count DESC,value", (LOCAL_UPLOAD_LICENSE, UNKNOWN_LICENSE))]
         result["filters"] = filters
         return result
 
