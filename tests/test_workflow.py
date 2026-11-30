@@ -1,0 +1,322 @@
+import asyncio
+import json
+import os
+import unittest
+from importlib import import_module
+from io import BytesIO
+from pathlib import Path
+from secrets import token_urlsafe
+from tempfile import TemporaryDirectory
+from threading import Event
+from time import monotonic, sleep
+from unittest.mock import AsyncMock, patch
+from zipfile import ZipFile
+
+from fastapi.testclient import TestClient
+from PIL import Image, ImageDraw
+
+
+def png_bytes(image):
+    with BytesIO() as output:
+        image.save(output, format="PNG")
+        return output.getvalue()
+
+
+def fixtures():
+    with Image.new("RGBA", (320, 300)) as reference:
+        draw = ImageDraw.Draw(reference)
+        draw.ellipse((55, 65, 222, 260), fill=(233, 121, 41, 255))
+        draw.polygon([(73, 110), (68, 24), (129, 90)], fill=(233, 121, 41, 255))
+        draw.line([(70, 115), (26, 94)], fill=(238, 230, 212, 48), width=2)
+        draw.rectangle((122, 120, 158, 140), fill=(31, 151, 125, 255))
+        with reference.crop(reference.getbbox()) as subject, Image.new("RGBA", (1300, 1100)) as padded:
+            with subject.resize((subject.width * 2, subject.height * 2), Image.Resampling.NEAREST) as large:
+                padded.paste(large, (320, 200))
+            return png_bytes(reference), png_bytes(padded)
+
+
+class WorkflowTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        workspace = TemporaryDirectory()
+        cls.addClassCleanup(workspace.cleanup)
+        root = Path(workspace.name).resolve()
+        cls.data = root / "data"
+        cls.storage = root / "storage"
+        token = token_urlsafe(32)
+        cls.integration_headers = {"Authorization": f"Bearer {token}"}
+        environment = patch.dict(os.environ, {
+            "CAT_DATA_DIR": str(cls.data), "CAT_STORAGE_DIR": str(cls.storage), "CAT_INTEGRATION_TOKEN": token,
+        })
+        environment.start()
+        cls.addClassCleanup(environment.stop)
+        cls.main = import_module("backend.main")
+        if cls.main.DATA != cls.data or cls.main.STORAGE != cls.storage:
+            raise RuntimeError("Run this suite in a fresh process so it can isolate the app in a temporary directory.")
+
+    def wait_task(self, client, task_id, expected_status):
+        deadline = monotonic() + 8
+        while monotonic() < deadline:
+            current = client.get(f"/api/tasks/{task_id}").json()
+            if current["status"] == expected_status:
+                return current
+            sleep(0.05)
+        self.fail(f"Task did not reach {expected_status}: {current}")
+
+    def export(self, client, licenses):
+        response = client.post("/api/export", json={"licenses": licenses})
+        self.assertEqual(response.status_code, 200, response.text if response.status_code != 200 else None)
+        self.assertEqual(response.headers["content-type"], "application/zip")
+        with ZipFile(BytesIO(response.content)) as archive:
+            self.assertIsNone(archive.testzip())
+            with Image.open(BytesIO(archive.read("selected-cats/contact-sheet.jpg"))) as sheet:
+                sheet.load()
+                self.assertEqual(sheet.format, "JPEG")
+            cats = json.loads(archive.read("selected-cats/cats.json"))
+            credits = json.loads(archive.read("selected-cats/credits.json"))
+            for cat in cats:
+                for output in (cat["image"], cat["webp"], cat["thumbnail"]):
+                    self.assertIn(f"selected-cats/{output}", archive.namelist())
+            return cats, credits
+
+    def exercise_draw_api(self, client, reference, hires):
+        base = "/integration/v1"
+        headers = self.integration_headers
+        reference_id, hires_id = reference["id"], hires["id"]
+        thumbnail = f"{base}/assets/{reference_id}/thumbnail"
+        unauthorized = client.get(f"{base}/pool")
+        self.assertEqual(unauthorized.status_code, 401)
+        self.assertEqual(unauthorized.headers["www-authenticate"], "Bearer")
+        self.assertEqual(client.get(f"{base}/pool", headers={"Authorization": "Bearer invalid"}).status_code, 401)
+        self.assertEqual(client.post(f"{base}/draw", json={"slots": [None]}).status_code, 401)
+        self.assertEqual(client.get(thumbnail).status_code, 401)
+        self.assertEqual(client.patch(f"/api/assets/{reference_id}", json={"rarity": "rare"}).status_code, 200)
+
+        def draw(slots, **filters):
+            return client.post(f"{base}/draw", headers=headers, json={"slots": slots, **filters})
+
+        def draw_items(slots, **filters):
+            response = draw(slots, **filters)
+            self.assertEqual(response.status_code, 200)
+            return response.json()["items"]
+
+        def assert_shortage(response, slot, requested, available):
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.json()["detail"], {
+                "code": "INSUFFICIENT_POOL", "shortages": [{**slot, "requested": requested, "available": available}],
+            })
+
+        pool = client.get(f"{base}/pool", headers=headers)
+        self.assertEqual(pool.status_code, 200)
+        self.assertEqual(pool.json(), {
+            "total": 1, "stars": [{"stars": 5, "count": 1}], "rarities": [{"rarity": "UR", "count": 1}], "unassigned": 1,
+        })
+        self.assertEqual(client.get(f"{base}/assets/{hires_id}/thumbnail", headers=headers).status_code, 404)
+        self.assertEqual(draw_items([None])[0]["id"], reference_id)
+        assert_shortage(draw([None, None]), {"stars": None}, 2, 1)
+
+        self.assertLess(reference["width"], hires["width"])
+        self.assertEqual((reference["grade"], hires["grade"]), ("C", "A"))
+        self.assertEqual(client.patch(f"/api/assets/{hires_id}", json={"rating": 1, "rarity": "UR"}).status_code, 200)
+        pool = client.get(f"{base}/pool", headers=headers)
+        self.assertEqual(pool.json(), {
+            "total": 2, "stars": [{"stars": 1, "count": 1}, {"stars": 5, "count": 1}],
+            "rarities": [{"rarity": "R", "count": 1}, {"rarity": "UR", "count": 1}], "unassigned": 0,
+        })
+        licensed_pool = client.get(f"{base}/pool", headers=headers, params=[("licenses", "CC BY 4.0"), ("licenses", "CC0")])
+        self.assertEqual(licensed_pool.json(), {
+            "total": 1, "stars": [{"stars": 5, "count": 1}], "rarities": [{"rarity": "UR", "count": 1}], "unassigned": 0,
+        })
+        for invalid in ([], [0], [6], ["5"], ["rare"], ["ur"], [True]):
+            with self.subTest(invalid_slots=invalid):
+                self.assertEqual(draw(invalid).status_code, 422)
+        assert_shortage(draw([5], exclude_ids=[reference_id]), {"stars": 5}, 1, 0)
+        assert_shortage(draw(["SR"]), {"rarity": "SR"}, 1, 0)
+        assert_shortage(draw([None, None], licenses=["CC BY 4.0"]), {"stars": None}, 2, 1)
+
+        unrestricted, five_star = draw_items([None, 5])
+        self.assertEqual((unrestricted["id"], unrestricted["stars"], unrestricted["rarity"]), (hires_id, 1, "R"))
+        self.assertEqual((five_star["id"], five_star["stars"], five_star["rarity"]), (reference_id, 5, "UR"))
+        self.assertEqual((five_star["name"], five_star["breed"]), ("示例", "布偶"))
+        self.assertEqual(draw_items(["UR"])[0]["id"], reference_id)
+
+        for stars, alias in ((3, "SR"), (4, "SSR")):
+            self.assertEqual(client.patch(f"/api/assets/{reference_id}", json={"rating": stars}).status_code, 200)
+            (item,) = draw_items([alias])
+            self.assertEqual((item["id"], item["stars"], item["rarity"]), (reference_id, stars, alias))
+        self.assertEqual(client.patch(f"/api/assets/{reference_id}", json={"rating": 2}).status_code, 200)
+        alias_match, exact_match = draw_items(["R", 1])
+        self.assertEqual((alias_match["id"], alias_match["stars"]), (reference_id, 2))
+        self.assertEqual((exact_match["id"], exact_match["stars"]), (hires_id, 1))
+        assert_shortage(draw([1, 1]), {"stars": 1}, 2, 1)
+        self.assertEqual(client.patch(f"/api/assets/{reference_id}", json={"rating": 5}).status_code, 200)
+
+        (item,) = draw_items([None], licenses=["CC BY 4.0"])
+        self.assertEqual(item["id"], reference_id)
+        credit = next((src for src in item["sources"] if src["license"] == "CC BY 4.0"), None)
+        self.assertIsNotNone(credit)
+        self.assertEqual(credit["author"], "Fixture Author")
+        self.assertEqual(credit["license_url"], "https://creativecommons.org/licenses/by/4.0/")
+        for variant, expected_format in (("png", "PNG"), ("webp", "WEBP"), ("thumbnail", "WEBP")):
+            metadata = item["images"][variant]
+            self.assertEqual(metadata["path"], f"assets/{reference_id}/{variant}")
+            self.assertEqual(metadata["mime_type"], f"image/{expected_format.lower()}")
+            media = client.get(f"{base}/{metadata['path']}", headers=headers)
+            self.assertEqual(media.status_code, 200)
+            self.assertEqual(media.headers["content-type"], metadata["mime_type"])
+            with Image.open(BytesIO(media.content)) as image:
+                self.assertEqual(image.format, expected_format)
+                self.assertEqual(image.mode, "RGBA")
+                if variant == "png":
+                    self.assertEqual(image.size, (item["width"], item["height"]))
+                if variant == "thumbnail":
+                    self.assertLessEqual(max(image.size), 320)
+
+        rejected = client.patch(f"/api/assets/{reference_id}", json={"status": "rejected"})
+        self.assertEqual(rejected.status_code, 200)
+        self.assertEqual(client.get(thumbnail, headers=headers).status_code, 404)
+        self.assertEqual(client.get(f"{base}/pool", headers=headers).json()["total"], 1)
+        assert_shortage(draw([5]), {"stars": 5}, 1, 0)
+        self.assertEqual(client.patch(f"/api/assets/{reference_id}", json={"status": "selected"}).status_code, 200)
+
+    def test_review_collection_export_and_restart(self):
+        from backend.crawlers.base import Candidate, Source
+        from backend.services.downloader import DownloadError
+
+        original, high_resolution = fixtures()
+        discovery_started = Event()
+        attempts = {}
+
+        class FixtureSource(Source):
+            id = "fixture"
+            name = "Fixture source"
+            site_url = "https://example.test/"
+            terms_url = "https://example.test/terms"
+            hosts = ("example.test",)
+
+            async def discover(self, downloader, keywords, limit):
+                if not discovery_started.is_set():
+                    discovery_started.set()
+                    await asyncio.sleep(10)
+                yield Candidate(self.id, self.site_url + "license", self.site_url + "copy.png",
+                                author="Fixture Author", license="CC BY 4.0",
+                                license_url="https://creativecommons.org/licenses/by/4.0/")
+                yield Candidate(self.id, self.site_url + "damaged", self.site_url + "damaged.png")
+
+        class FixtureDownloader:
+            def __init__(self, **settings):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_):
+                pass
+
+            async def download(self, url, destination, **settings):
+                attempts[url] = attempts.get(url, 0) + 1
+                if url.endswith("damaged.png") and attempts[url] == 1:
+                    raise DownloadError("temporary fixture error", retryable=True)
+                destination.write_bytes(original if url.endswith("copy.png") else b"invalid PNG")
+
+        with (
+            patch.dict(self.main.SOURCES, {"fixture": FixtureSource()}, clear=True),
+            patch("backend.services.tasks.Downloader", FixtureDownloader),
+            TestClient(self.main.app) as client,
+        ):
+            self.assertEqual(client.get("/api/health").json(), {"status": "ok"})
+            self.assertEqual(client.post("/api/export", json={}).status_code, 422)
+            with Image.new("RGB", (30, 30), "white") as opaque:
+                response = client.post("/api/import", files=[
+                    ("files", ("reference.png", original, "image/png")),
+                    ("files", ("duplicate.png", original, "image/png")),
+                    ("files", ("hires.png", high_resolution, "image/png")),
+                    ("files", ("html.png", b"<html>bad response</html>", "image/png")),
+                    ("files", ("opaque.png", png_bytes(opaque), "image/png")),
+                ])
+            self.assertEqual(response.status_code, 200)
+            result = response.json()
+            self.assertEqual((result["imported"], result["merged"], len(result["errors"])), (2, 1, 2))
+            reference, dup, hires = result["items"]
+            self.assertEqual(reference["id"], dup["id"])
+            self.assertEqual(reference["sources"], dup["sources"])
+            self.assertEqual(hires["grade"], "A")
+            group = hires["duplicate_group"]
+            self.assertIsNotNone(group)
+            gallery = client.get("/api/assets", params={"view": "duplicates", "group": group, "sort": "quality"}).json()
+            self.assertEqual([item["id"] for item in gallery["items"]], [hires["id"], reference["id"]])
+            self.assertTrue(gallery["items"][0]["recommended"])
+            self.assertEqual(client.get(f"/media/{reference['original_path']}").content, original)
+            self.assertEqual(client.get(f"/media/{reference['alpha_path']}").headers["content-type"], "image/png")
+            self.assertEqual(client.get(f"/media/{reference['thumbnail_path']}").headers["content-type"], "image/webp")
+
+            picked = client.patch(f"/api/assets/{reference['id']}", json={
+                "status": "selected", "favorite": True, "rating": 5, "name": "示例",
+                "breed": "布偶", "color": "橘色", "pose": "坐姿", "tags": ["毛发精细"],
+                "rarity": "rare", "notes": "测试备注",
+            }).json()
+            self.assertEqual(picked["rating"], 5)
+            self.assertIsNone(client.patch(f"/api/assets/{reference['id']}", json={"rarity": None}).json()["rarity"])
+            self.assertEqual(client.patch(f"/api/assets/{reference['id']}", json={"rating": 6}).status_code, 422)
+            self.assertEqual(client.post("/api/assets/batch", json={
+                "ids": [reference["id"], hires["id"]], "add_tags": ["适合破框效果", "适合破框效果"],
+            }).json(), {"updated": 2})
+            self.assertEqual(client.patch(f"/api/assets/{hires['id']}", json={"status": "rejected"}).status_code, 200)
+            self.assertEqual(client.get("/api/assets", params={"view": "rejected"}).json()["total"], 1)
+            self.assertEqual(client.get(f"/media/{hires['original_path']}").content, high_resolution)
+            self.assertEqual(client.patch(f"/api/assets/{hires['id']}", json={"status": "selected"}).status_code, 200)
+            visible = client.get("/api/assets", params={
+                "view": "favorites", "source": "local", "breed": "布偶", "color": "橘色", "pose": "坐姿", "q": "示例 毛发",
+            }).json()
+            self.assertEqual([item["id"] for item in visible["items"]], [reference["id"]])
+            self.assertEqual(client.get("/api/assets", params={"view": "hd", "grade": "A"}).json()["total"], 1)
+
+            response = client.post("/api/tasks", json={"sources": ["fixture"], "keywords": ["橘猫"], "limit": 2})
+            self.assertEqual(response.status_code, 201)
+            task_id = response.json()["id"]
+            self.assertTrue(discovery_started.wait(5))
+            self.assertEqual(client.post(f"/api/tasks/{task_id}/pause").status_code, 200)
+            self.wait_task(client, task_id, "paused")
+            self.assertEqual(client.post(f"/api/tasks/{task_id}/resume").status_code, 200)
+            completed = self.wait_task(client, task_id, "completed")
+            self.assertEqual((completed["merged"], completed["failed"], completed["retryable"]), (1, 1, 1))
+            self.assertEqual(client.post(f"/api/tasks/{task_id}/retry").status_code, 200)
+            retried = self.wait_task(client, task_id, "completed")
+            self.assertEqual((retried["merged"], retried["skipped"], retried["failed"], retried["retryable"]), (1, 1, 0, 0))
+            self.assertEqual(sum(attempts.values()), 3)
+            with patch.object(self.main.Request, "is_disconnected", AsyncMock(side_effect=[False, True])):
+                events = client.get(f"/api/tasks/{task_id}/events")
+            self.assertEqual(events.status_code, 200)
+            self.assertTrue(events.headers["content-type"].startswith("text/event-stream"))
+            event, data = events.text.strip().splitlines()
+            self.assertEqual(event, "event: snapshot")
+            self.assertEqual(json.loads(data.removeprefix("data: "))["id"], task_id)
+
+            counts = client.get("/api/overview").json()
+            self.assertEqual((counts["total"], counts["selected"], counts["duplicates"], counts["downloaded"]), (2, 2, 2, 1))
+            self.assertEqual(client.post("/api/export", json={"licenses": ["CC0"]}).status_code, 422)
+            all_cats, all_sources = self.export(client, [])
+            self.assertEqual({cat["id"] for cat in all_cats}, {reference["id"], hires["id"]})
+            self.assertTrue(any(src["licenseStatus"] == "unknown" for item in all_sources for src in item["sources"]))
+            licensed, credits = self.export(client, ["CC BY 4.0"])
+            self.assertEqual([cat["id"] for cat in licensed], [reference["id"]])
+            self.assertEqual(licensed[0]["source"]["author"], "Fixture Author")
+            self.assertEqual([src["licenseStatus"] for src in credits[0]["sources"]], ["declared", "unknown"])
+            with self.subTest("draw integration"):
+                self.exercise_draw_api(client, reference, hires)
+            self.assertEqual(client.patch("/api/sources/fixture", json={"enabled": False}).status_code, 200)
+            self.assertEqual(client.post("/api/tasks", json={"sources": ["fixture"]}).status_code, 422)
+
+        with patch.dict(self.main.SOURCES, {"fixture": FixtureSource()}, clear=True), TestClient(self.main.app) as client:
+            self.assertTrue((self.data / "cats.db").is_file())
+            selected = client.get("/api/assets", params={"view": "selected", "sort": "rating"}).json()["items"]
+            self.assertEqual([asset["id"] for asset in selected], [reference["id"], hires["id"]])
+            self.assertEqual(selected[0]["tags"], ["毛发精细", "适合破框效果"])
+            self.assertEqual(selected[0]["notes"], "测试备注")
+            self.assertEqual(selected[0]["rarity"], "rare")
+            self.assertEqual(client.get(f"/api/tasks/{task_id}").json()["status"], "completed")
+            self.assertFalse(client.get("/api/sources").json()[0]["enabled"])
+
+
+if __name__ == "__main__":
+    unittest.main()
