@@ -10,7 +10,7 @@ from uuid import uuid4
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import AliasChoices, BaseModel, Field, ValidationError
 
 from backend.config import DATA, DEFAULT_LIMIT, FRONTEND, KEYWORDS, MAX_BYTES, STORAGE
 from backend.crawlers import SOURCES, Candidate
@@ -24,12 +24,13 @@ logger = logging.getLogger(__name__)
 MEDIA_DIRS = ("originals", "processed", "thumbnails")
 mimetypes.add_type("image/webp", ".webp")
 Tag = Annotated[str, Field(max_length=80)]
+ArtStyle = Literal["cutout", "full_art"]
 
 
 class AssetPatch(BaseModel):
     status: Literal["pending", "selected", "rejected"] | None = None
     favorite: bool | None = None
-    rating: int | None = Field(default=None, ge=0, le=5)
+    rating: int | None = Field(default=None, ge=0, le=5, validation_alias=AliasChoices("rating", "stars"))
     name: str | None = Field(default=None, max_length=200)
     breed: str | None = Field(default=None, max_length=120)
     color: str | None = Field(default=None, max_length=120)
@@ -48,6 +49,10 @@ class AssetPatch(BaseModel):
         if "tags" in changes:
             changes["tags"] = clean_list(changes["tags"])
         return changes
+
+
+class ImportMetadata(AssetPatch):
+    artStyle: ArtStyle | None = None
 
 
 class BatchPatch(BaseModel):
@@ -128,11 +133,14 @@ async def assets(
     pose: str = "", q: Annotated[str, Query(max_length=300)] = "", grade: str = "", group: str = "",
     sort: str = "newest", limit: Annotated[int, Query(ge=1, le=1000)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
+    stars: Annotated[int | None, Query(ge=0, le=5)] = None,
+    art_style: Annotated[ArtStyle | None, Query(alias="artStyle")] = None,
 ):
     if view not in VIEWS or sort not in SORTS:
         raise HTTPException(422, "未知的素材分类或排序方式。")
     return request.app.state.db.assets(view=view, source=source, breed=breed, color=color, pose=pose,
-                                        q=q, grade=grade, group=group, sort=sort, limit=limit, offset=offset)
+                                        q=q, grade=grade, group=group, sort=sort, limit=limit, offset=offset,
+                                        stars=stars, art_style=art_style)
 
 
 @app.patch("/api/assets/{asset_id}")
@@ -154,11 +162,12 @@ async def import_assets(request: Request, files: Annotated[list[UploadFile], Fil
                         metadata: Annotated[str, Form()] = ""):
     if metadata:
         try:
-            changes = AssetPatch.model_validate_json(metadata).changes()
+            changes = ImportMetadata.model_validate_json(metadata).changes()
         except ValidationError as exc:
             raise HTTPException(422, exc.errors(include_url=False, include_context=False, include_input=False)) from exc
     else:
         changes = {}
+    art_style = changes.pop("artStyle", None)
     result = {"imported": 0, "merged": 0, "errors": [], "items": []}
     for file in files:
         name = PurePath((file.filename or "未命名.png").replace("\\", "/")).name[:240]
@@ -172,7 +181,8 @@ async def import_assets(request: Request, files: Annotated[list[UploadFile], Fil
                         raise InvalidImage(f"文件大于 {MAX_BYTES // (1024 * 1024)} MB。")
                     output.write(chunk)
             candidate = Candidate(website="local", page_url="", image_url="", title=PurePath(name).stem)
-            asset_id, status = await request.app.state.collector.ingest(path, asdict(candidate), changes, allow_jpeg=True)
+            asset_id, status = await request.app.state.collector.ingest(
+                path, asdict(candidate), changes, art_style=art_style, local_import=True)
             result["merged" if status == "merged" else "imported"] += 1
             result["items"].append(request.app.state.db.asset(asset_id))
         except (InvalidImage, OSError) as exc:

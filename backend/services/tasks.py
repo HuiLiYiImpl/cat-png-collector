@@ -22,19 +22,21 @@ class Collector:
         self.discovery = []
         self.stopping = False
 
-    async def ingest(self, path, candidate, metadata=None, *, allow_jpeg=False):
+    async def ingest(self, path, candidate, metadata=None, *, art_style=None, local_import=False):
         async with self.processor:
             sha256 = await asyncio.to_thread(sha256_file, path)
-            asset_id = self.db.merge_exact(sha256, candidate, allow_jpeg=allow_jpeg)
+            asset_id = self.db.merge_exact(sha256, candidate, art_style=art_style, local_import=local_import)
             if asset_id:
                 return asset_id, "merged"
             asset_id = self.db.next_asset_id()
-            metrics = await asyncio.to_thread(process_image, path, asset_id, STORAGE, MAX_PIXELS, allow_jpeg=allow_jpeg)
+            metrics = await asyncio.to_thread(process_image, path, asset_id, STORAGE, MAX_PIXELS,
+                                              art_style=art_style, local_import=local_import)
             try:
                 self.db.add_asset(asset_id, metrics, candidate, metadata)
             except Exception:
                 for key in ("original_path", "cropped_path", "webp_path", "thumbnail_path", "alpha_path"):
-                    (STORAGE / metrics[key]).unlink(missing_ok=True)
+                    if metrics[key]:
+                        (STORAGE / metrics[key]).unlink(missing_ok=True)
                 raise
             return asset_id, "accepted"
 

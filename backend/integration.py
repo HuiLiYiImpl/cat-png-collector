@@ -45,7 +45,7 @@ router = APIRouter(prefix="/integration/v1", tags=["抽卡素材"], dependencies
 
 @router.get("/pool")
 async def pool(request: Request, response: Response, licenses: Annotated[list[License] | None, Query(max_length=50)] = None):
-    items = request.app.state.db.selected_assets(set(licenses or []), transparent_only=True)
+    items = request.app.state.db.selected_assets(set(licenses or []))
     counts = Counter(item["rating"] for item in items)
     unassigned = counts.pop(0, 0)
     tier_counts = Counter()
@@ -67,6 +67,8 @@ def draw_item(asset):
         "name": asset["name"] or asset["title"] or asset_id,
         "stars": asset["rating"],
         "rarity": RARITY_BY_STARS[asset["rating"]],
+        "artStyle": asset["artStyle"],
+        "hasAlpha": asset["hasAlpha"],
         "breed": asset["breed"],
         "color": asset["color"],
         "pose": asset["pose"],
@@ -83,8 +85,8 @@ def draw_item(asset):
 @router.post("/draw")
 async def draw(request: Request, response: Response, payload: DrawRequest):
     excluded = set(payload.exclude_ids)
-    remaining = [item for item in request.app.state.db.selected_assets(set(payload.licenses), transparent_only=True)
-                 if item["rating"] > 0 and item["id"] not in excluded]
+    remaining = [item for item in request.app.state.db.selected_assets(set(payload.licenses), rated_only=True)
+                 if item["id"] not in excluded]
     needs = Counter(payload.slots)
     shortages = []
     chosen = {}
@@ -111,7 +113,7 @@ async def draw(request: Request, response: Response, payload: DrawRequest):
 @router.get("/assets/{asset_id}/{variant}")
 async def asset_image(request: Request, asset_id: str, variant: MediaVariant):
     item = request.app.state.db.asset(asset_id)
-    if not item or item["status"] != "selected" or item["rating"] == 0 or item.get("original_format") == "JPEG":
+    if not item or item["status"] != "selected" or item["rating"] == 0:
         raise HTTPException(404, "素材当前不在抽卡池。", headers={"Cache-Control": NO_STORE})
     path_field, mime_type = MEDIA[variant]
     file = STORAGE / item[path_field]

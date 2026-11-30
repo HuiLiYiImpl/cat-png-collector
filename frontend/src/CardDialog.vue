@@ -41,7 +41,7 @@ function toggle(tag) {
         <div class="composition-card" :class="{'with-breakout': settings.breakout}">
           <div class="card-fill" />
           <div v-if="settings.safe" class="safe-area" aria-label="卡牌安全区域" />
-          <img :src="media(asset.cropped_path)" :alt="title(asset)" draggable="false" />
+          <img :src="media(asset.webp_path)" :alt="title(asset)" draggable="false" />
         </div>
       </div>
       <div class="composition-settings">

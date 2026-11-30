@@ -7,7 +7,7 @@ import { splitTags } from './api'
 defineProps({ busy: Boolean })
 const emit = defineEmits(['close', 'upload'])
 const files = shallowRef([])
-const draft = reactive({ name: '', rating: 0, status: 'pending', breed: '', color: '', pose: '', tags: '', notes: '' })
+const draft = reactive({ name: '', artStyle: 'cutout', rating: 0, status: 'pending', breed: '', color: '', pose: '', tags: '', notes: '' })
 
 function submit() {
   const { name, tags, ...metadata } = draft
@@ -20,13 +20,18 @@ function submit() {
   <DialogShell title="上传素材" kind="upload-dialog" @close="!busy && emit('close')">
     <form class="dialog-form upload-form" @submit.prevent="!busy && submit()">
       <label class="upload-picker">
-        <span>选择 PNG 或 JPG 图片</span>
-        <input type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" multiple required :disabled="busy"
+        <span>选择 PNG、JPEG 或 WebP 图片</span>
+        <input type="file" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" multiple required :disabled="busy"
                @change="files = Array.from($event.target.files)" />
       </label>
-      <p>JPG 保留原背景。抽卡池使用透明 PNG。</p>
       <p v-if="files.length > 1">已选择 {{ files.length }} 张，星级和标注会应用到本次新上传的素材。</p>
       <div class="form-two-col upload-fields">
+        <label>画面类型
+          <select v-model="draft.artStyle" :disabled="busy">
+            <option value="cutout">透明抠图</option>
+            <option value="full_art">保留原背景（满版）</option>
+          </select>
+        </label>
         <label>抽卡星级
           <select v-model.number="draft.rating" :disabled="busy">
             <option :value="0">未评星</option>

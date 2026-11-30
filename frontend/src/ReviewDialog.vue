@@ -73,7 +73,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <button class="review-nav next" :disabled="index + 1 >= total || busy" aria-label="下一张" @pointerdown.stop @click="emit('step', 1)"><ChevronRight :size="24" /></button>
       </template>
       <div class="review-photo-controls" @pointerdown.stop>
-        <button :disabled="!asset.alpha_path" :aria-pressed="alpha" :class="{chosen: alpha}" @click="alpha = !alpha"><ScanLine :size="15" /> Alpha</button>
+        <button :disabled="!asset.hasAlpha || !asset.alpha_path" :aria-pressed="alpha" :class="{chosen: alpha}" @click="alpha = !alpha"><ScanLine :size="15" /> Alpha</button>
         <button aria-label="缩小" @click="setZoom(zoom - 0.5)"><Minus :size="16" /></button>
         <button aria-label="切换适应窗口和放大" @click="toggleZoom"><Maximize :size="14" /> {{ Math.round(zoom * 100) }}%</button>
         <button aria-label="放大" @click="setZoom(zoom + 0.5)"><Plus :size="16" /></button>

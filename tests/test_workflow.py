@@ -1,11 +1,15 @@
 import asyncio
 import json
 import os
+import sqlite3
 import unittest
+from contextlib import closing
 from importlib import import_module
 from io import BytesIO
 from pathlib import Path
+from random import Random
 from secrets import token_urlsafe
+from shutil import rmtree
 from tempfile import TemporaryDirectory
 from threading import Event
 from time import monotonic, sleep
@@ -16,9 +20,9 @@ from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
 
 
-def png_bytes(image):
+def image_bytes(image, image_format="PNG", **options):
     with BytesIO() as output:
-        image.save(output, format="PNG")
+        image.save(output, format=image_format, **options)
         return output.getvalue()
 
 
@@ -32,7 +36,7 @@ def fixtures():
         with reference.crop(reference.getbbox()) as subject, Image.new("RGBA", (1300, 1100)) as padded:
             with subject.resize((subject.width * 2, subject.height * 2), Image.Resampling.NEAREST) as large:
                 padded.paste(large, (320, 200))
-            return png_bytes(reference), png_bytes(padded)
+            return image_bytes(reference), image_bytes(padded)
 
 
 class WorkflowTest(unittest.TestCase):
@@ -53,6 +57,19 @@ class WorkflowTest(unittest.TestCase):
         cls.main = import_module("backend.main")
         if cls.main.DATA != cls.data or cls.main.STORAGE != cls.storage:
             raise RuntimeError("Run this suite in a fresh process so it can isolate the app in a temporary directory.")
+
+    def setUp(self):
+        for directory in (self.data, self.storage):
+            self.addCleanup(rmtree, directory, ignore_errors=True)
+
+    def import_images(self, client, files, **metadata):
+        response = client.post("/api/import", files=[("files", item) for item in files],
+                               data={"metadata": json.dumps(metadata)})
+        self.assertEqual(response.status_code, 200)
+        result = response.json()
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(result["imported"], len(files))
+        return result["items"]
 
     def wait_task(self, client, task_id, expected_status):
         deadline = monotonic() + 8
@@ -170,7 +187,7 @@ class WorkflowTest(unittest.TestCase):
                 if variant == "png":
                     self.assertEqual(image.size, (item["width"], item["height"]))
                 if variant == "thumbnail":
-                    self.assertLessEqual(max(image.size), 320)
+                    self.assertLessEqual(max(image.size), 420)
 
         rejected = client.patch(f"/api/assets/{reference_id}", json={"status": "rejected"})
         self.assertEqual(rejected.status_code, 200)
@@ -232,7 +249,7 @@ class WorkflowTest(unittest.TestCase):
                     ("files", ("duplicate.png", original, "image/png")),
                     ("files", ("hires.png", high_resolution, "image/png")),
                     ("files", ("html.png", b"<html>bad response</html>", "image/png")),
-                    ("files", ("opaque.png", png_bytes(opaque), "image/png")),
+                    ("files", ("opaque.png", image_bytes(opaque), "image/png")),
                 ])
             self.assertEqual(response.status_code, 200)
             result = response.json()
@@ -316,6 +333,95 @@ class WorkflowTest(unittest.TestCase):
             self.assertEqual(selected[0]["rarity"], "rare")
             self.assertEqual(client.get(f"/api/tasks/{task_id}").json()["status"], "completed")
             self.assertFalse(client.get("/api/sources").json()[0]["enabled"])
+
+    def test_full_art_jpeg_and_mixed_formats(self):
+        size = (2600, 1800)
+        with Image.frombytes("RGB", size, Random(71).randbytes(3 * size[0] * size[1])) as photo:
+            draw = ImageDraw.Draw(photo)
+            draw.rectangle((0, 0, 300, 300), fill="#cf3952")
+            draw.rectangle((2300, 1500, 2599, 1799), fill="#244ec2")
+            jpeg = image_bytes(photo, "JPEG", quality=98)
+        self.assertGreater(len(jpeg), 3_000_000)
+        with TestClient(self.main.app) as client:
+            (ur,) = self.import_images(client, [("海报.jpeg", jpeg)], artStyle="full_art", stars=5, status="selected")
+            self.assertEqual((ur["artStyle"], ur["hasAlpha"], ur["stars"], ur["original_format"]),
+                             ("full_art", False, 5, "JPEG"))
+            self.assertIsNone(ur["alpha_path"])
+            self.assertEqual(client.get(f"/media/{ur['original_path']}").content, jpeg)
+
+            for field, edge, byte_limit in (("webp_path", 1400, 350_000), ("thumbnail_path", 420, 24_000)):
+                content = client.get(f"/media/{ur[field]}").content
+                self.assertIn(b"VP8 ", content[:32])
+                self.assertLessEqual(len(content), byte_limit)
+                with Image.open(BytesIO(content)) as image:
+                    self.assertEqual(("WEBP", "RGB"), (image.format, image.mode))
+                    self.assertLessEqual(max(image.size), edge)
+                    self.assertAlmostEqual(image.width / image.height, size[0] / size[1], delta=0.01)
+                    self.assertGreater(image.getpixel((2, 2))[0], 160)
+                    self.assertGreater(image.getpixel((image.width - 3, image.height - 3))[2], 150)
+                    if field == "webp_path":
+                        self.assertGreaterEqual(len(content), 150_000)
+                        self.assertEqual(image.size, (ur["processed_width"], ur["processed_height"]))
+
+            with Image.new("RGB", (70, 60), "teal") as solid:
+                opaque = [("满版.png", image_bytes(solid)), ("满版.webp", image_bytes(solid, "WEBP"))]
+                old_jpeg = image_bytes(solid, "JPEG")
+            mixed = self.import_images(client, opaque, artStyle="full_art", rating=4, status="selected")
+            self.assertEqual([item["original_format"] for item in mixed], ["PNG", "WEBP"])
+            self.assertTrue(all(item["artStyle"] == "full_art" and item["hasAlpha"] is False for item in mixed))
+            (legacy,) = self.import_images(client, [("旧调用.jpg", old_jpeg)])
+            self.assertEqual(legacy["artStyle"], "full_art")
+            self.assertEqual(client.patch(f"/api/assets/{legacy['id']}", json={"status": "selected", "rating": 3}).status_code, 200)
+
+        # Old JPEG rows did not record the display mode explicitly.
+        with closing(sqlite3.connect(self.data / "cats.db")) as conn, conn:
+            conn.execute("UPDATE assets SET measurements=json_remove(measurements,'$.artStyle','$.hasAlpha') WHERE id=?",
+                         (legacy["id"],))
+        with TestClient(self.main.app) as client:
+            results = client.get("/api/assets", params={"stars": 5, "artStyle": "full_art"}).json()
+            self.assertEqual([asset["id"] for asset in results["items"]], [ur["id"]])
+            pool = client.get("/integration/v1/pool", headers=self.integration_headers).json()
+            self.assertEqual(pool["stars"], [{"stars": 3, "count": 1}, {"stars": 4, "count": 2}, {"stars": 5, "count": 1}])
+            for slot in (5, "UR", None):
+                response = client.post("/integration/v1/draw", headers=self.integration_headers,
+                                       json={"slots": [slot], "exclude_ids": [legacy["id"], *(asset["id"] for asset in mixed)]})
+                self.assertEqual(response.status_code, 200)
+                (card,) = response.json()["items"]
+                self.assertEqual((card["id"], card["stars"], card["artStyle"], card["hasAlpha"]),
+                                 (ur["id"], 5, "full_art", False))
+                webp = client.get(f"/integration/v1/{card['images']['webp']['path']}", headers=self.integration_headers)
+                self.assertEqual(webp.status_code, 200)
+                self.assertEqual(webp.headers["content-type"], "image/webp")
+            legacy_cards = client.get("/api/assets", params={"stars": 3, "artStyle": "full_art"}).json()["items"]
+            self.assertEqual([(item["id"], item["hasAlpha"]) for item in legacy_cards], [(legacy["id"], False)])
+            cats, _ = self.export(client, [])
+            self.assertTrue(all(cat["artStyle"] == "full_art" and cat["hasAlpha"] is False for cat in cats))
+
+    def test_lossy_cutout_webp_preserves_alpha(self):
+        size = (1800, 1500)
+        with (
+            Image.new("RGBA", size) as transparent,
+            Image.new("L", size) as mask,
+            Image.frombytes("RGB", size, Random(11).randbytes(3 * size[0] * size[1])) as texture,
+        ):
+            ImageDraw.Draw(mask).ellipse((100, 100, 1700, 1400), fill=245)
+            transparent.paste(texture, mask=mask)
+            cutout_webp = image_bytes(transparent, "WEBP", lossless=True)
+        with TestClient(self.main.app) as client:
+            (cutout,) = self.import_images(client, [("抠图.webp", cutout_webp)])
+            self.assertEqual((cutout["original_format"], cutout["artStyle"], cutout["hasAlpha"]),
+                             ("WEBP", "cutout", True))
+            main_aspect = cutout["processed_width"] / cutout["processed_height"]
+            for field, edge, byte_limit in (("webp_path", 1200, 350_000), ("thumbnail_path", 420, 24_000)):
+                content = client.get(f"/media/{cutout[field]}").content
+                self.assertLessEqual(len(content), byte_limit)
+                self.assertIn(b"ALPH", content)
+                with Image.open(BytesIO(content)) as image:
+                    self.assertEqual(image.mode, "RGBA")
+                    self.assertLessEqual(max(image.size), edge)
+                    self.assertAlmostEqual(image.width / image.height, main_aspect, delta=0.01)
+                    self.assertEqual(image.getextrema()[3][0], 0)
+                    self.assertGreater(image.getextrema()[3][1], 200)
 
 
 if __name__ == "__main__":

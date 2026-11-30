@@ -13,9 +13,9 @@ def fit_size(size: tuple[int, int], max_side: int) -> tuple[int, int]:
     return max(1, round(size[0] * scale)), max(1, round(size[1] * scale))
 
 
-def load_image(path: Path, max_pixels: int, *, allow_jpeg=False) -> tuple[Image.Image, str]:
-    formats = {"PNG", "JPEG"} if allow_jpeg else {"PNG"}
-    label = "PNG 或 JPG" if allow_jpeg else "PNG"
+def load_image(path: Path, max_pixels: int) -> tuple[Image.Image, str]:
+    formats = {"PNG", "JPEG", "WEBP"}
+    label = "PNG、JPEG 或 WebP"
     try:
         with Image.open(path) as image:
             image_format = image.format
@@ -24,11 +24,11 @@ def load_image(path: Path, max_pixels: int, *, allow_jpeg=False) -> tuple[Image.
             if image.width * image.height > max_pixels:
                 raise InvalidImage(f"解码像素数超过 {max_pixels:,} 上限")
             if getattr(image, "is_animated", False):
-                raise InvalidImage("动态 PNG 无法作为单张静态素材")
+                raise InvalidImage("动态图无法作为单张静态素材")
             image.verify()
         with Image.open(path) as image:
-            oriented = ImageOps.exif_transpose(image) if image_format == "JPEG" else image
-            return oriented.convert("RGBA"), image_format
+            with ImageOps.exif_transpose(image) as oriented:
+                return oriented.convert("RGBA"), image_format
     except InvalidImage:
         raise
     except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as exc:
@@ -75,7 +75,7 @@ def has_checkerboard(image: Image.Image) -> bool:
         )
 
 
-def transparency_metrics(image: Image.Image, alpha: Image.Image, *, allow_opaque=False) -> dict:
+def transparency_metrics(image: Image.Image, alpha: Image.Image) -> dict:
     width, height = image.size
     total = width * height
     histogram = alpha.histogram()
@@ -84,7 +84,7 @@ def transparency_metrics(image: Image.Image, alpha: Image.Image, *, allow_opaque
     if zero == total:
         raise InvalidImage("图片完全透明，没有可见主体")
     checkerboard = has_checkerboard(image)
-    if opaque == total and not allow_opaque:
+    if opaque == total:
         if checkerboard:
             raise InvalidImage("图片没有透明像素，疑似内嵌棋盘格，需人工核对来源")
         raise InvalidImage("图片没有透明区域")

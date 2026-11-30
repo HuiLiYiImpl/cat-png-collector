@@ -1,6 +1,6 @@
 # Cat PNG Collector · 猫咪透明素材采集工坊
 
-独立的猫咪素材管理器。采集和导入的原图经过 PNG 解码、Alpha 检测和去重，再保存在本地。审核、标签和来源授权记录写入 SQLite。照片真实性、裁切完整度、毛发质量和卡牌适用性由人工判断。
+独立的猫咪素材管理器。支持透明抠图与保留背景的满版图片，原图和衍生图保存在本地。审核、标签和来源授权记录写入 SQLite。照片真实性、裁切完整度、毛发质量和卡牌适用性由人工判断。
 
 ## Windows 11
 
@@ -56,6 +56,10 @@ Docker 将数据库和素材放在 `cat_database`、`cat_storage` 命名卷。�
 
 ## 审核与导出
 
+上传支持 JPG、JPEG、WebP 和 PNG。带背景的图片请选择「保留原背景（满版）」，再选择星级和「直接通过」即可入抽卡池。默认「透明抠图」沿用 Alpha 校验和裁切。旧的 API 调用若未指定画面类型，JPEG 仍会保留原背景。
+
+新素材会生成有损 WebP，透明抠图长边最多 1200 px 并保留 Alpha，满版长边最多 1400 px。主图上限为 350 KB，缩略图长边最多 420 px，大小约 20 KB。纹理简单的图片可以更小。满版输出为不透明图，来源若有透明区域则用白色填充。
+
 按来源、品种、毛色、姿态、分辨率或审核状态筛选素材。详情支持查看原图和 Alpha，卡面预览支持比例、安全区、破框和鼠标视差。框选或多选后可批量收藏、淘汰或添加标签。淘汰状态可恢复。
 
 | 全屏快捷键 | 操作 |
@@ -65,7 +69,7 @@ Docker 将数据库和素材放在 `cat_database`、`cat_storage` 命名卷。�
 | Space / B / Z | 放大 / 切换预览背景 / 撤销 |
 | 1–5 / Esc | 评星 / 退出 |
 
-导出可按供应方声明的许可过滤。ZIP 中包含裁切 PNG、透明 WebP、缩略图、`cats.json`、保留各来源的 `credits.json` 和带编号的 `contact-sheet.jpg`。本地导入及无法确认许可的记录会保留授权未明确状态。
+导出可按供应方声明的许可过滤。ZIP 中包含 PNG、轻量 WebP、缩略图、`cats.json`、保留各来源的 `credits.json` 和带编号的 `contact-sheet.jpg`。本地导入及无法确认许可的记录会保留授权未明确状态。
 
 ## 抽卡程序接入
 
@@ -79,7 +83,7 @@ Docker 将数据库和素材放在 `cat_database`、`cat_storage` 命名卷。�
 | --- | --- |
 | `GET pool` | 读取可抽总数 `total`、已选中但未评星数 `unassigned`、各星级 `stars: [{"stars":5,"count":2}, ...]` 和映射后的 `rarities`。按授权筛选时重复传入 `licenses` 查询参数。 |
 | `POST draw` | 按卡位顺序返回 `items`。一批 1–20 个卡位，同批素材 ID 唯一。 |
-| `GET assets/{id}/{variant}` | 返回素材的透明图片。格式为 `png`、`webp` 或 `thumbnail`，素材撤回或取消星级后返回 404。 |
+| `GET assets/{id}/{variant}` | 返回透明抠图或满版图片。格式为 `png`、`webp` 或 `thumbnail`，素材撤回或取消星级后返回 404。 |
 
 ```json
 {
@@ -89,7 +93,9 @@ Docker 将数据库和素材放在 `cat_database`、`cat_storage` 命名卷。�
 }
 ```
 
-`slots` 中的数字指定准确星级，档位字符串使用上面的星级映射，`null` 允许任意已评星的素材。省略 `licenses` 或传空数组会跳过授权过滤。返回项有稳定的 `id`、人工星级 `stars`、对应的 `rarity`、裁切 PNG 的 `width` 与 `height`、`tags`、各图片版本的 `images` 和署名授权 `sources`。使用 `new URL(item.images.webp.path, baseUrl)` 解析图片地址，根地址保留末尾的斜杠。
+`slots` 中的数字指定准确星级，档位字符串使用上面的星级映射，`null` 允许任意已评星的素材。省略 `licenses` 或传空数组会跳过授权过滤。返回项有稳定的 `id`、人工星级 `stars`、对应的 `rarity`、处理后图片的 `width` 与 `height`、`tags`、各图片版本的 `images` 和署名授权 `sources`。画面类型通过 `artStyle` 和 `hasAlpha` 表示，分别为 `cutout` / `true` 或 `full_art` / `false`。使用 `new URL(item.images.webp.path, baseUrl)` 解析图片地址，根地址保留末尾的斜杠。
+
+管理接口可用 `GET /api/assets?view=selected&stars=5&artStyle=full_art` 查询已入池的 5 星满版。向 `POST /api/import` 上传时，将文件放入 multipart 的 `files`，并在 `metadata` 表单项传入 JSON，例如 `{"artStyle":"full_art","rating":5,"status":"selected"}`。
 
 批次里的任何卡位缺素材时，整次请求返回 HTTP 409，`detail.code` 为 `INSUFFICIENT_POOL`，`detail.shortages` 给出请求的星级或稀有度、需要数量和可用数量。调用方决定概率和缺货处理。401 表示令牌缺失或无效，422 表示参数格式错误。接口读取当前卡池，每次调用不会扣库存或写入抽卡历史。
 
@@ -102,7 +108,7 @@ Docker 将数据库和素材放在 `cat_database`、`cat_storage` 命名卷。�
 
 沿用项目的稀有度概率、抽取数量与抽卡记录逻辑。工坊只使用「已选中」且人工评星的素材。项目先算出每个卡位所需的星级或档位，再一次 POST draw，例如 {"slots":[2,2,3,4]}。档位兼容关系为 R=1–2 星、SR=3 星、SSR=4 星、UR=5 星。根据响应 stars 读取人工星级。同批 ID 唯一，结果顺序对应 slots。发放前先确认接口和所需素材均可用。如果 HTTP 409，显示缺少的星级或档位，取消本次扣费和记账。网络失败提示重试。保留项目已有卡图供过往记录与演示模式使用。
 
-通过 new URL(item.images.webp.path, baseUrl) 取已有透明通道的 WebP，PNG 用于需要透明无损素材的管线，thumbnail 用于列表。这些路径需要 Bearer 鉴权。由抽卡服务端下载并缓存成功发放的卡图，再从本项目自己的地址提供给浏览器。新素材跳过原背景移除流程。用同一透明图与一致的裁切坐标驱动卡面和前景图层，保留现有背景渲染和出框效果。以工坊 id 持久化素材映射，存下 sources 的作者、源页和授权信息。通过 licenses 允许列表限定新素材的授权范围。
+通过 new URL(item.images.webp.path, baseUrl) 取 WebP，PNG 用于需要无损素材的管线，thumbnail 用于列表。这些路径需要 Bearer 鉴权。由抽卡服务端下载并缓存成功发放的卡图，再从本项目自己的地址提供给浏览器。根据 artStyle 和 hasAlpha 渲染。cutout 使用透明图和一致的裁切坐标驱动卡面与前景图层，full_art 使用完整背景。以工坊 id 持久化素材映射，存下 sources 的作者、源页和授权信息。通过 licenses 允许列表限定新素材的授权范围。
 
 如果本项目是 Meowverse，检查 src/app.js 的 data/cats.json 加载及 src/gacha.js 的 R/SR/SSR/UR 四档逻辑。保持单抽、六连与最高稀有度最后揭晓的体验。将工坊返回的图和字段映射成现有卡牌结构。对有历史记录的卡牌保留稳定 ID 与缓存图像。
 
@@ -115,4 +121,4 @@ Docker 将数据库和素材放在 `cat_database`、`cat_storage` 命名卷。�
 & .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-集成测试在临时目录覆盖导入、审核、筛选、去重、任务进度和授权过滤导出。测试数据与工坊里的真实采集素材隔离。
+集成测试在临时目录覆盖导入、审核、筛选、去重、任务进度、授权过滤导出、5 星满版入池和 WebP 压缩。测试数据与工坊里的真实采集素材隔离。

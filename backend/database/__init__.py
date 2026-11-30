@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from backend.config import UNKNOWN_LICENSE
 from backend.services.deduplicator import is_similar
+from backend.services.validator import InvalidImage
 
 VIEWS = {
     "all": "1",
@@ -26,6 +27,8 @@ SORTS = {
     "rating": "rating DESC, id DESC",
     "oldest": "id ASC",
 }
+ART_STYLE_SQL = ("COALESCE(json_extract(measurements,'$.artStyle'), CASE "
+                 "WHEN json_extract(measurements,'$.original_format')='JPEG' THEN 'full_art' ELSE 'cutout' END)")
 
 
 def now():
@@ -71,6 +74,9 @@ class Database:
         for row in rows:
             asset = dict(row)
             asset.update(json.loads(asset.pop("measurements")))
+            asset.setdefault("artStyle", "full_art" if asset.get("original_format") == "JPEG" else "cutout")
+            asset.setdefault("hasAlpha", asset["artStyle"] == "cutout")
+            asset["stars"] = asset["rating"]
             for field in ("favorite", "recommended"):
                 asset[field] = bool(asset[field])
             asset["tags"] = json.loads(asset["tags"])
@@ -91,13 +97,20 @@ class Database:
     def asset(self, asset_id):
         return next(iter(self._assets(self.read("SELECT * FROM assets WHERE id=?", (asset_id,)))), None)
 
-    def assets(self, *, view, sort, source, breed, color, pose, q, grade, group, limit, offset):
+    def assets(self, *, view, sort, source, breed, color, pose, q, grade, group, limit, offset,
+               stars=None, art_style=None):
         clauses, args = [VIEWS[view]], []
         for col, value in (("breed", breed), ("color", color), ("pose", pose), ("duplicate_group", group),
                            ("json_extract(measurements,'$.grade')", grade)):
             if value:
                 clauses.append(f"{col}=?")
                 args.append(value)
+        if stars is not None:
+            clauses.append("rating=?")
+            args.append(stars)
+        if art_style:
+            clauses.append(f"{ART_STYLE_SQL}=?")
+            args.append(art_style)
         if source:
             clauses.append("EXISTS(SELECT 1 FROM asset_sources WHERE asset_id=assets.id AND website=?)")
             args.append(source)
@@ -158,13 +171,15 @@ class Database:
         self.read("INSERT OR IGNORE INTO asset_sources(asset_id,website,page_url,image_url,author,license,license_url) "
                   "VALUES(?,?,?,?,?,?,?)", (asset_id, *(candidate[field] for field in fields)))
 
-    def merge_exact(self, sha256, candidate, *, allow_jpeg=False):
+    def merge_exact(self, sha256, candidate, *, art_style=None, local_import=False):
         with self.conn:
             row = self.read(
-                "SELECT id FROM assets WHERE sha256=? AND "
-                "(? OR COALESCE(json_extract(measurements,'$.original_format'), 'PNG') <> 'JPEG')",
-                (sha256, allow_jpeg)).fetchone()
+                f"SELECT id, {ART_STYLE_SQL} AS art_style FROM assets WHERE sha256=?",
+                (sha256,)).fetchone()
             if row:
+                requested = art_style or (row["art_style"] if local_import else "cutout")
+                if requested != row["art_style"]:
+                    raise InvalidImage(f"相同原图已按 {row['art_style']} 入库，请使用同一画面类型。")
                 self._add_source(row["id"], candidate)
                 return row["id"]
 
@@ -205,11 +220,10 @@ class Database:
         self.conn.executemany("UPDATE assets SET duplicate_group=?,recommended=? WHERE id=?",
                               ((group, key == best, key) for key in matches))
 
-    def selected_assets(self, licenses, *, transparent_only=False):
+    def selected_assets(self, licenses, *, rated_only=False):
         items = self._assets(self.read(
-            "SELECT * FROM assets WHERE status='selected' AND "
-            "(NOT ? OR COALESCE(json_extract(measurements,'$.original_format'), 'PNG') <> 'JPEG') ORDER BY id",
-            (transparent_only,)))
+            "SELECT * FROM assets WHERE status='selected' AND (NOT ? OR rating>0) ORDER BY id",
+            (rated_only,)))
         if not licenses:
             return items
         selected = []

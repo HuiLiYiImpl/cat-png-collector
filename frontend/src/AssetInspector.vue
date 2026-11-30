@@ -47,7 +47,7 @@ function save() {
           <img :key="`${asset.id}:${previewPath}`" :src="media(previewPath)" :alt="alpha.enabled ? `${title(asset)}的 Alpha 通道` : title(asset)" decoding="async" />
         </button>
         <div class="inspector-image-controls">
-          <button :class="{chosen: alpha.enabled}" :aria-pressed="alpha.enabled" :disabled="!asset.alpha_path" title="查看 Alpha 通道" @click="alpha.enabled = !alpha.enabled"><ScanLine :size="14" /> Alpha</button>
+          <button :class="{chosen: alpha.enabled}" :aria-pressed="alpha.enabled" :disabled="!asset.hasAlpha || !asset.alpha_path" title="查看 Alpha 通道" @click="alpha.enabled = !alpha.enabled"><ScanLine :size="14" /> Alpha</button>
           <button aria-label="放大查看" title="放大查看" @click="emit('review', asset, true, alpha.enabled)"><Maximize :size="14" /></button>
         </div>
       </div>
@@ -77,6 +77,7 @@ function save() {
         <dl class="detail-facts">
           <div><dt>原始尺寸</dt><dd>{{ number(asset.width) }} × {{ number(asset.height) }} px</dd></div>
           <div><dt>尺寸等级</dt><dd>{{ asset.grade || '—' }}</dd></div>
+          <div><dt>画面类型</dt><dd>{{ asset.artStyle === 'full_art' ? '满版' : '透明抠图' }}</dd></div>
           <div><dt>主体尺寸</dt><dd>{{ number(asset.subject_width) }} × {{ number(asset.subject_height) }} px</dd></div>
           <div><dt>文件大小</dt><dd>{{ bytes(asset.size_bytes) }}</dd></div>
           <div><dt>透明像素</dt><dd>{{ percent(asset.transparent_ratio) }}</dd></div>
@@ -87,8 +88,7 @@ function save() {
           <div><dt>Alpha 包围盒</dt><dd>{{ asset.alpha_bbox?.join(', ') || '—' }}</dd></div>
           <div><dt>入库时间</dt><dd>{{ date(asset.created_at) }}</dd></div>
         </dl>
-        <div v-if="asset.original_format === 'JPEG'" class="detail-alert"><CircleHelp :size="15" /> JPG 保留了原背景。抽卡池使用透明 PNG。</div>
-        <div v-else-if="asset.transparency_anomaly || asset.checkerboard_suspect" class="detail-alert"><CircleHelp :size="15" /> {{ asset.checkerboard_suspect ? '疑似嵌入棋盘格，请切换背景或查看 Alpha 通道确认。' : '透明比例异常，请查看 Alpha 通道确认。' }}</div>
+        <div v-if="asset.hasAlpha && (asset.transparency_anomaly || asset.checkerboard_suspect)" class="detail-alert"><CircleHelp :size="15" /> {{ asset.checkerboard_suspect ? '疑似嵌入棋盘格，请切换背景或查看 Alpha 通道确认。' : '透明比例异常，请查看 Alpha 通道确认。' }}</div>
         <button v-if="asset.duplicate_group" class="btn full-width" @click="emit('group', asset.duplicate_group)"><Layers :size="15" />{{ asset.recommended ? '推荐版本 · 查看同组' : '查看疑似重复分组' }}</button>
       </section>
       <section class="inspector-section">

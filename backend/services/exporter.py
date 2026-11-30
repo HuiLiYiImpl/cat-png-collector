@@ -91,6 +91,8 @@ def export_selected(assets: list[dict], storage_path: Path) -> Path:
                     "width": asset.get("processed_width") or asset["width"],
                     "height": asset.get("processed_height") or asset["height"],
                     "rating": asset.get("rating") or 0,
+                    "artStyle": asset["artStyle"],
+                    "hasAlpha": asset["hasAlpha"],
                     "tags": asset.get("tags") or [],
                     "notes": asset.get("notes") or "",
                     "source": sources[0],

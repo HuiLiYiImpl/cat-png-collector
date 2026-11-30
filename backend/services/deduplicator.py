@@ -14,9 +14,13 @@ def sha256_file(path: Path) -> str:
 
 def _hash_input(image: Image.Image) -> Image.Image:
     background = Image.new("RGB", (96, 96), (160, 160, 160))
-    with image.resize(fit_size(image.size, 96), Image.Resampling.LANCZOS) as fitted, fitted.getchannel("A") as mask:
+    with image.resize(fit_size(image.size, 96), Image.Resampling.LANCZOS) as fitted:
         center = ((96 - fitted.width) // 2, (96 - fitted.height) // 2)
-        background.paste(fitted, center, mask=mask)
+        if fitted.mode == "RGBA":
+            with fitted.getchannel("A") as mask:
+                background.paste(fitted, center, mask=mask)
+        else:
+            background.paste(fitted, center)
     return background
 
 
