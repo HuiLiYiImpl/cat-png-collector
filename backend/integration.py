@@ -40,6 +40,7 @@ class DrawRequest(BaseModel):
 class AvailabilityRequest(BaseModel):
     ids: list[AssetId] = Field(max_length=500)
     license_allowlist: list[License] = Field(default_factory=list, max_length=50)
+    include_profiles: bool = False
 
 
 async def require_token(credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]):
@@ -95,12 +96,34 @@ async def pool(request: Request, response: Response, licenses: Annotated[list[Li
     }
 
 
+def compact_stats(asset):
+    return {k: v for k, v in (asset.get("card_stats") or {}).items() if v is not None}
+
+
+def card_profile(asset):
+    return {
+        "name": asset["name"] or asset["title"] or asset["id"],
+        "customName": asset["name"] or "",
+        "stars": asset["rating"],
+        "rarity": RARITY_BY_STARS[asset["rating"]],
+        "artStyle": asset["artStyle"],
+        "hasAlpha": asset["hasAlpha"],
+        "breed": asset["breed"] or "",
+        "cardTitle": asset.get("card_title") or "",
+        "cardDesc": asset.get("card_desc") or "",
+        "cardStats": compact_stats(asset),
+    }
+
+
 @router.post("/availability")
 async def availability(request: Request, response: Response, payload: AvailabilityRequest):
-    items = publishable_assets(request.app.state.db, rated_only=True, ids=tuple(dict.fromkeys(payload.ids)),
-                              allowlist=payload.license_allowlist)
+    items = list(publishable_assets(request.app.state.db, rated_only=True, ids=tuple(dict.fromkeys(payload.ids)),
+                                    allowlist=payload.license_allowlist))
     response.headers["Cache-Control"] = NO_STORE
-    return {"ids": [item["id"] for item in items]}
+    result = {"ids": [item["id"] for item in items]}
+    if payload.include_profiles:
+        result["profiles"] = {item["id"]: card_profile(item) for item in items}
+    return result
 
 
 def draw_item(asset):
@@ -108,6 +131,7 @@ def draw_item(asset):
     return {
         "id": asset_id,
         "name": asset["name"] or asset["title"] or asset_id,
+        "customName": asset["name"] or "",
         "stars": asset["rating"],
         "rarity": RARITY_BY_STARS[asset["rating"]],
         "artStyle": asset["artStyle"],
@@ -115,6 +139,9 @@ def draw_item(asset):
         "breed": asset["breed"],
         "color": asset["color"],
         "pose": asset["pose"],
+        "cardTitle": asset.get("card_title") or "",
+        "cardDesc": asset.get("card_desc") or "",
+        "cardStats": compact_stats(asset),
         "tags": asset["tags"],
         "width": asset.get("processed_width", asset["width"]),
         "height": asset.get("processed_height", asset["height"]),

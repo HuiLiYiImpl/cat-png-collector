@@ -30,6 +30,32 @@ SORTS = {
 ART_STYLE_SQL = ("COALESCE(json_extract(measurements,'$.artStyle'), CASE "
                  "WHEN json_extract(measurements,'$.original_format')='JPEG' THEN 'full_art' ELSE 'cutout' END)")
 SOURCE_LICENSE_SQL = "CASE WHEN website='local' AND license='' THEN ? ELSE license END"
+CARD_STAT_KEYS = ("cuteness", "clinginess", "appetite", "chaos")
+
+
+def normalize_card_stats(raw):
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError:
+            raw = {}
+    if not isinstance(raw, dict):
+        raw = {}
+    result = {}
+    for key in CARD_STAT_KEYS:
+        value = raw.get(key)
+        if isinstance(value, bool) or value is None:
+            result[key] = None
+        elif isinstance(value, (int, float)):
+            iv = int(round(value))
+            result[key] = iv if 0 <= iv <= 100 else None
+        else:
+            result[key] = None
+    return result
+
+
+def compact_card_stats(raw):
+    return {key: value for key, value in normalize_card_stats(raw).items() if value is not None}
 
 
 def now():
@@ -47,6 +73,19 @@ class Database:
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.executescript(Path(__file__).with_name("schema.sql").read_text(encoding="utf-8"))
+        self._migrate_schema()
+
+    def _migrate_schema(self):
+        existing = {row["name"] for row in self.read("PRAGMA table_info(assets)")}
+        migrations = (
+            ("card_title", "TEXT NOT NULL DEFAULT ''"),
+            ("card_desc", "TEXT NOT NULL DEFAULT ''"),
+            ("card_stats", "TEXT NOT NULL DEFAULT '{}'"),
+        )
+        with self.conn:
+            for column, definition in migrations:
+                if column not in existing:
+                    self.read(f"ALTER TABLE assets ADD COLUMN {column} {definition}")
 
     def write(self, sql, args=()):
         with self.conn:
@@ -81,6 +120,9 @@ class Database:
             for field in ("favorite", "recommended"):
                 asset[field] = bool(asset[field])
             asset["tags"] = json.loads(asset["tags"])
+            asset["card_title"] = asset.get("card_title") or ""
+            asset["card_desc"] = asset.get("card_desc") or ""
+            asset["card_stats"] = normalize_card_stats(asset.get("card_stats"))
             asset["sources"] = []
             items.append(asset)
         # SQLite installations vary in the number of bind parameters supported.
@@ -118,7 +160,7 @@ class Database:
         if q:
             for term in q.split():
                 clauses.append("instr(lower(id||' '||title||' '||name||' '||breed||' '||color||' '||"
-                               "pose||' '||tags||' '||notes), lower(?))>0")
+                               "pose||' '||card_title||' '||card_desc||' '||tags||' '||notes), lower(?))>0")
                 args.append(term)
         where = " AND ".join(clauses)
         total = self.read(f"SELECT COUNT(*) FROM assets WHERE {where}", args).fetchone()[0]
@@ -154,13 +196,23 @@ class Database:
         updated = 0
         with self.conn:
             for asset_id in dict.fromkeys(ids):
-                row = self.read("SELECT tags FROM assets WHERE id=?", (asset_id,)).fetchone()
+                row = self.read("SELECT tags,card_stats FROM assets WHERE id=?", (asset_id,)).fetchone()
                 if row is None:
                     continue
                 changes = patch.copy()
                 if "tags" in patch or add_tags:
                     tags = changes.get("tags", json.loads(row["tags"]))
                     changes["tags"] = encode(list(dict.fromkeys(tags + add_tags)))
+                if "card_stats" in changes:
+                    merged_stats = normalize_card_stats(row["card_stats"])
+                    incoming = changes["card_stats"]
+                    if incoming is None:
+                        merged_stats = {key: None for key in CARD_STAT_KEYS}
+                    elif isinstance(incoming, dict):
+                        for key in CARD_STAT_KEYS:
+                            if key in incoming:
+                                merged_stats[key] = incoming[key]
+                    changes["card_stats"] = encode(compact_card_stats(merged_stats))
                 if changes:
                     assignments = ",".join(f"{key}=?" for key in changes)
                     self.read(f"UPDATE assets SET {assignments} WHERE id=?", (*changes.values(), asset_id))
@@ -192,6 +244,8 @@ class Database:
         }
         fields.update(metadata or {})
         fields["tags"] = encode(fields["tags"])
+        if "card_stats" in fields:
+            fields["card_stats"] = encode(compact_card_stats(fields["card_stats"]))
         placeholders = ",".join("?" for _ in fields)
         with self.conn:
             self.read(

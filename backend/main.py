@@ -10,7 +10,7 @@ from uuid import uuid4
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import AliasChoices, BaseModel, Field, ValidationError
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError
 
 from backend.config import DATA, DEFAULT_LIMIT, FRONTEND, KEYWORDS, MAX_BYTES, STORAGE
 from backend.crawlers import SOURCES, Candidate
@@ -25,6 +25,16 @@ MEDIA_DIRS = ("originals", "processed", "thumbnails")
 mimetypes.add_type("image/webp", ".webp")
 Tag = Annotated[str, Field(max_length=80)]
 ArtStyle = Literal["cutout", "full_art"]
+CardStatValue = Annotated[int, Field(strict=True, ge=0, le=100)]
+
+
+class CardStatsPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    cuteness: CardStatValue | None = None
+    clinginess: CardStatValue | None = None
+    appetite: CardStatValue | None = None
+    chaos: CardStatValue | None = None
 
 
 class AssetPatch(BaseModel):
@@ -36,6 +46,9 @@ class AssetPatch(BaseModel):
     color: str | None = Field(default=None, max_length=120)
     pose: str | None = Field(default=None, max_length=120)
     rarity: str | None = Field(default=None, max_length=60)
+    card_title: str | None = Field(default=None, max_length=60, validation_alias=AliasChoices("card_title", "cardTitle"))
+    card_desc: str | None = Field(default=None, max_length=300, validation_alias=AliasChoices("card_desc", "cardDesc"))
+    card_stats: CardStatsPatch | None = Field(default=None, validation_alias=AliasChoices("card_stats", "cardStats"))
     tags: list[Tag] | None = Field(default=None, max_length=100)
     notes: str | None = Field(default=None, max_length=5000)
 
@@ -46,6 +59,14 @@ class AssetPatch(BaseModel):
                 changes[key] = value.strip()
         if "rarity" in self.model_fields_set:
             changes["rarity"] = (self.rarity or "").strip() or None
+        if "card_title" in self.model_fields_set:
+            changes["card_title"] = (self.card_title or "").strip()
+        if "card_desc" in self.model_fields_set:
+            changes["card_desc"] = (self.card_desc or "").strip()
+        if "card_stats" in self.model_fields_set:
+            changes["card_stats"] = (
+                None if self.card_stats is None else self.card_stats.model_dump(exclude_unset=True)
+            )
         if "tags" in changes:
             changes["tags"] = clean_list(changes["tags"])
         return changes

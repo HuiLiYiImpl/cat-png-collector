@@ -457,6 +457,87 @@ class WorkflowTest(unittest.TestCase):
                     self.assertEqual(image.getextrema()[3][0], 0)
                     self.assertGreater(image.getextrema()[3][1], 200)
 
+    def test_card_profile_fields_migration_and_availability_profiles(self):
+        png_bytes = fixtures()[0]
+        with TestClient(self.main.app) as client:
+            (asset,) = self.import_images(
+                client,
+                [("niveous.png", png_bytes)],
+                name="Niveous",
+                breed="神",
+                rating=5,
+                status="selected",
+                card_title="雪域猫神",
+                card_desc="高冷的黑白猫神，专挑沙发顶俯瞰众生",
+                card_stats={"cuteness": 99, "chaos": 18},
+            )
+            self.assertEqual(asset["card_title"], "雪域猫神")
+            self.assertEqual(asset["card_desc"], "高冷的黑白猫神，专挑沙发顶俯瞰众生")
+            self.assertEqual(asset["card_stats"], {"cuteness": 99, "clinginess": None, "appetite": None, "chaos": 18})
+
+            # Validation rejects out-of-range or boolean stat values
+            self.assertEqual(
+                client.patch(f"/api/assets/{asset['id']}", json={"card_stats": {"cuteness": 101}}).status_code,
+                422,
+            )
+            self.assertEqual(
+                client.patch(f"/api/assets/{asset['id']}", json={"card_stats": {"cuteness": True}}).status_code,
+                422,
+            )
+
+            # Partial stat update merges cleanly & supports clearing a single key to null
+            patched = client.patch(
+                f"/api/assets/{asset['id']}",
+                json={"card_stats": {"clinginess": 88, "chaos": None}},
+            ).json()
+            self.assertEqual(patched["card_stats"], {"cuteness": 99, "clinginess": 88, "appetite": None, "chaos": None})
+
+            # Search q matches card_title and card_desc
+            found = client.get("/api/assets", params={"q": "雪域猫神"}).json()
+            self.assertEqual([item["id"] for item in found["items"]], [asset["id"]])
+
+            # /integration/v1/draw includes custom cardTitle, cardDesc, compact cardStats
+            draw_res = client.post("/integration/v1/draw", headers=self.integration_headers, json={"slots": [5]})
+            self.assertEqual(draw_res.status_code, 200)
+            (item,) = draw_res.json()["items"]
+            self.assertEqual(item["customName"], "Niveous")
+            self.assertEqual(item["breed"], "神")
+            self.assertEqual(item["cardTitle"], "雪域猫神")
+            self.assertEqual(item["cardDesc"], "高冷的黑白猫神，专挑沙发顶俯瞰众生")
+            self.assertEqual(item["cardStats"], {"cuteness": 99, "clinginess": 88})
+
+            # /integration/v1/availability preserves exact legacy payload when include_profiles is omitted
+            avail_plain = client.post(
+                "/integration/v1/availability",
+                headers=self.integration_headers,
+                json={"ids": [asset["id"]], "license_allowlist": ["本地上传授权"]},
+            ).json()
+            self.assertEqual(avail_plain, {"ids": [asset["id"]]})
+
+            # /integration/v1/availability with include_profiles=True returns live metadata profiles
+            avail_full = client.post(
+                "/integration/v1/availability",
+                headers=self.integration_headers,
+                json={"ids": [asset["id"]], "license_allowlist": ["本地上传授权"], "include_profiles": True},
+            ).json()
+            self.assertEqual(avail_full["ids"], [asset["id"]])
+            prof = avail_full["profiles"][asset["id"]]
+            self.assertEqual(prof["name"], "Niveous")
+            self.assertEqual(prof["customName"], "Niveous")
+            self.assertEqual(prof["breed"], "神")
+            self.assertEqual(prof["cardTitle"], "雪域猫神")
+            self.assertEqual(prof["cardDesc"], "高冷的黑白猫神，专挑沙发顶俯瞰众生")
+            self.assertEqual(prof["cardStats"], {"cuteness": 99, "clinginess": 88})
+
+            # Clearing card_title / card_desc / card_stats back to empty works cleanly
+            cleared = client.patch(
+                f"/api/assets/{asset['id']}",
+                json={"card_title": "", "card_desc": "", "card_stats": None},
+            ).json()
+            self.assertEqual(cleared["card_title"], "")
+            self.assertEqual(cleared["card_desc"], "")
+            self.assertEqual(cleared["card_stats"], {"cuteness": None, "clinginess": None, "appetite": None, "chaos": None})
+
 
 if __name__ == "__main__":
     unittest.main()
