@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from backend.config import LOCAL_UPLOAD_LICENSE, UNKNOWN_LICENSE
 from backend.services.deduplicator import is_similar
+from backend.services.naming import generate_card_title, generate_cat_name
 from backend.services.validator import InvalidImage
 
 _rng = secrets.SystemRandom()
@@ -97,6 +98,31 @@ class Database:
             for column in removals:
                 if column in existing:
                     self.read(f"ALTER TABLE assets DROP COLUMN {column}")
+        self._backfill_missing_names()
+
+    def used_names(self) -> set[str]:
+        return {row["name"].strip() for row in self.read("SELECT name FROM assets WHERE TRIM(name)<>''")}
+
+    def _backfill_missing_names(self):
+        rows = list(self.read(
+            "SELECT id, name, card_title, rating FROM assets WHERE TRIM(name)='' OR TRIM(card_title)='' ORDER BY id"
+        ))
+        if not rows:
+            return
+        used = self.used_names()
+        updates = []
+        for row in rows:
+            asset_id = row["id"]
+            next_name = (row["name"] or "").strip()
+            if not next_name:
+                next_name = generate_cat_name(used, seed=f"cat-name:{asset_id}")
+                used.add(next_name)
+            next_title = (row["card_title"] or "").strip()
+            if not next_title:
+                next_title = generate_card_title(int(row["rating"] or 0), seed=f"cat-title:{asset_id}")
+            updates.append((next_name, next_title, asset_id))
+        with self.conn:
+            self.conn.executemany("UPDATE assets SET name=?, card_title=? WHERE id=?", updates)
 
     def write(self, sql, args=()):
         with self.conn:
@@ -213,6 +239,8 @@ class Database:
                 if (auto_rate and changes.get("status") == "selected"
                         and not changes.get("rating") and row["rating"] == 0):
                     changes["rating"] = random_auto_rating()
+                if "name" in changes and not str(changes["name"] or "").strip():
+                    changes["name"] = generate_cat_name(self.used_names())
                 if "card_stats" in changes:
                     merged_stats = normalize_card_stats(row["card_stats"])
                     incoming = changes["card_stats"]
@@ -252,6 +280,10 @@ class Database:
             "breed": candidate["breed"], "measurements": encode(metrics), "created_at": now(),
         }
         fields.update(metadata or {})
+        if not str(fields.get("name") or "").strip():
+            fields["name"] = generate_cat_name(self.used_names(), seed=f"cat-name:{asset_id}")
+        if not str(fields.get("card_title") or "").strip():
+            fields["card_title"] = generate_card_title(int(fields.get("rating") or 0), seed=f"cat-title:{asset_id}")
         if "card_stats" in fields:
             fields["card_stats"] = encode(compact_card_stats(fields["card_stats"]))
         placeholders = ",".join("?" for _ in fields)

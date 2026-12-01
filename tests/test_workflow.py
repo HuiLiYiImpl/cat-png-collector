@@ -700,6 +700,46 @@ class WorkflowTest(unittest.TestCase):
             self.assertIn(c["rating"], {1, 2, 3, 4})
             self.assertEqual(d["rating"], 5)
 
+    def test_canonical_cat_naming_and_migration(self):
+        png_a, png_b = fixtures()
+        with TestClient(self.main.app) as client:
+            (a,) = self.import_images(client, [("raw-file-01.png", png_a)], status="selected", rating=4)
+            (b,) = self.import_images(client, [("custom.png", png_b)], name="米基哈", status="selected", rating=5)
+            # Auto-assigned non-empty Chinese name and card_title for unnamed upload; custom values preserved verbatim
+            self.assertTrue(a["name"].strip())
+            self.assertTrue(a["card_title"].strip())
+            self.assertNotEqual(a["name"], "raw-file-01")
+            self.assertEqual(b["name"], "米基哈")
+            self.assertTrue(b["card_title"].strip())
+            self.assertNotEqual(a["name"], b["name"])
+
+            # /api/names/random returns an unused name and a card_title
+            rand = client.get("/api/names/random", params={"rating": 5})
+            self.assertEqual(rand.status_code, 200)
+            self.assertTrue(rand.json()["name"])
+            self.assertTrue(rand.json()["card_title"])
+            self.assertNotIn(rand.json()["name"], {a["name"], b["name"]})
+
+            # /integration/v1/draw ALWAYS provides canonical customName and cardTitle
+            draw = client.post("/integration/v1/draw", headers=self.integration_headers, json={"slots": [4]})
+            self.assertEqual(draw.status_code, 200)
+            self.assertEqual(draw.json()["items"][0]["customName"], a["name"])
+            self.assertEqual(draw.json()["items"][0]["name"], a["name"])
+            self.assertEqual(draw.json()["items"][0]["cardTitle"], a["card_title"])
+
+            # Clearing name via PATCH auto-assigns a fresh non-empty name
+            cleared = client.patch(f"/api/assets/{a['id']}", json={"name": ""}).json()
+            self.assertTrue(cleared["name"].strip())
+
+        # Startup migration backfills blank legacy name & card_title rows while keeping existing values untouched
+        with closing(sqlite3.connect(self.data / "cats.db")) as conn, conn:
+            conn.execute("UPDATE assets SET name='', card_title='' WHERE id=?", (a["id"],))
+        with TestClient(self.main.app) as client:
+            items = {item["id"]: item for item in client.get("/api/assets").json()["items"]}
+            self.assertTrue(items[a["id"]]["name"].strip())
+            self.assertTrue(items[a["id"]]["card_title"].strip())
+            self.assertEqual(items[b["id"]]["name"], "米基哈")
+
 
 if __name__ == "__main__":
     unittest.main()

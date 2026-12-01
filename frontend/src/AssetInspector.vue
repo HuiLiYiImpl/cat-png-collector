@@ -1,7 +1,7 @@
 <script setup>
 import { computed, reactive, watch } from 'vue'
 import { Check, CircleHelp, Dices, ExternalLink, Focus, Heart, Image, Layers, Maximize, PanelRightClose, PictureInPicture2, RotateCcw, ScanLine, Star, X } from 'lucide-vue-next'
-import { bytes, cardPresetForRating, cardStatFields, date, media, number, parseStatInput, percent, sourceLabel, statusLabels, title } from './api'
+import { bytes, cardPresetForRating, cardStatFields, date, media, number, parseStatInput, percent, request, sourceLabel, statusLabels, title } from './api'
 
 const props = defineProps({ asset: Object, background: String, custom: String })
 const emit = defineEmits(['close', 'patch', 'review', 'card', 'group'])
@@ -46,6 +46,20 @@ function clearCardProfile() {
   draft.card_title = ''
   draft.card_desc = ''
   for (const { key } of cardStatFields) draft.stats[key] = ''
+}
+
+async function rollName() {
+  try {
+    const { name } = await request('/api/names/random')
+    if (name) draft.name = name
+  } catch { /* ignore transient error */ }
+}
+
+async function rollCardTitle() {
+  try {
+    const { card_title } = await request(`/api/names/random?rating=${Number(props.asset?.rating || 0)}`)
+    if (card_title) draft.card_title = card_title
+  } catch { /* ignore transient error */ }
 }
 
 function save() {
@@ -142,7 +156,7 @@ function save() {
       <form class="inspector-section metadata-form" @submit.prevent="save">
         <h3>卡面信息</h3>
         <div class="form-two-col">
-          <label>猫咪名称<input v-model="draft.name" maxlength="200" /></label>
+          <label><span class="label-inline">猫咪名称<button type="button" class="mini-link-btn quiet" title="随机分配一个不重名的萌猫名" @click="rollName"><Dices :size="11" /> 随机</button></span><input v-model="draft.name" maxlength="200" placeholder="留空保存将自动分配" /></label>
           <label>品种<input v-model="draft.breed" maxlength="120" /></label>
         </div>
         <div class="card-profile-box">
@@ -153,7 +167,7 @@ function save() {
               <button type="button" class="mini-link-btn quiet" title="清空自定义卡面设定，恢复自动生成" @click="clearCardProfile"><RotateCcw :size="11" /> 清空</button>
             </div>
           </div>
-          <label>卡面称号<input v-model="draft.card_title" maxlength="60" placeholder="留空按星级自动生成" /></label>
+          <label><span class="label-inline">卡面称号<button type="button" class="mini-link-btn quiet" title="随机分配一个卡面称号" @click="rollCardTitle"><Dices :size="11" /> 随机</button></span><input v-model="draft.card_title" maxlength="60" placeholder="留空按星级自动生成" /></label>
           <label>卡面简介<textarea v-model="draft.card_desc" rows="2" maxlength="300" placeholder="留空按星级自动生成" /></label>
           <div class="stats-grid-2x2">
             <label v-for="field in cardStatFields" :key="field.key">

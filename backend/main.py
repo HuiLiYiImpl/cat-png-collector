@@ -17,6 +17,7 @@ from backend.crawlers import SOURCES, Candidate
 from backend.database import SORTS, VIEWS, Database, encode, random_auto_rating
 from backend.integration import router as integration_router
 from backend.services.exporter import export_selected
+from backend.services.naming import generate_card_title, generate_cat_name
 from backend.services.tasks import Collector
 from backend.services.validator import InvalidImage
 
@@ -123,6 +124,14 @@ async def health():
 @app.get("/api/config")
 async def config():
     return {"keywords": KEYWORDS, "limit": DEFAULT_LIMIT, "max_bytes": MAX_BYTES}
+
+
+@app.get("/api/names/random")
+async def random_name(request: Request, rating: Annotated[int, Query(ge=0, le=5)] = 0):
+    return {
+        "name": generate_cat_name(request.app.state.db.used_names()),
+        "card_title": generate_card_title(rating),
+    }
 
 
 @app.get("/api/overview")

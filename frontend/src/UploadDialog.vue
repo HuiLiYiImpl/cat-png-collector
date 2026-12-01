@@ -2,7 +2,7 @@
 import { reactive, shallowRef } from 'vue'
 import { ArrowUpFromLine, Dices } from 'lucide-vue-next'
 import DialogShell from './DialogShell.vue'
-import { cardPresetForRating, cardStatFields, parseStatInput } from './api'
+import { cardPresetForRating, cardStatFields, parseStatInput, request } from './api'
 
 defineProps({ busy: Boolean })
 const emit = defineEmits(['close', 'upload'])
@@ -19,6 +19,13 @@ function prefillCardProfile() {
   draft.card_title = preset.card_title
   draft.card_desc = preset.card_desc
   Object.assign(draft.stats, preset.card_stats)
+}
+
+async function rollName() {
+  try {
+    const { name } = await request('/api/names/random')
+    if (name) draft.name = name
+  } catch { /* ignore */ }
 }
 
 function submit() {
@@ -66,8 +73,8 @@ function submit() {
       </div>
       <p v-if="draft.status === 'selected' && draft.rating === 0">直接通过且未选星时，每张素材将自动随机分配 1–4 星并进入抽卡池。</p>
       <div class="form-two-col upload-fields">
-        <label v-if="files.length <= 1">猫咪名称
-          <input v-model="draft.name" maxlength="200" placeholder="默认使用文件名" :disabled="busy" />
+        <label v-if="files.length <= 1"><span class="label-inline">猫咪名称<button type="button" class="mini-link-btn quiet" :disabled="busy" title="随机分配一个不重名的萌猫名" @click="rollName"><Dices :size="11" /> 随机</button></span>
+          <input v-model="draft.name" maxlength="200" placeholder="留空自动分配专属萌猫名" :disabled="busy" />
         </label>
         <label>猫咪品种<input v-model="draft.breed" maxlength="120" :disabled="busy" /></label>
       </div>
@@ -76,7 +83,7 @@ function submit() {
           <span>卡面设定（可选，留空自动生成）</span>
           <button type="button" class="mini-link-btn" :disabled="busy" @click="prefillCardProfile"><Dices :size="12" /> 按星级预填</button>
         </div>
-        <label>卡面称号<input v-model="draft.card_title" maxlength="60" placeholder="留空按星级自动生成" :disabled="busy" /></label>
+        <label>卡面称号<input v-model="draft.card_title" maxlength="60" placeholder="留空入库时自动分配称号" :disabled="busy" /></label>
         <label>卡面简介<textarea v-model="draft.card_desc" rows="2" maxlength="300" placeholder="留空按星级自动生成" :disabled="busy" /></label>
         <div class="stats-grid-2x2">
           <label v-for="field in cardStatFields" :key="field.key">
