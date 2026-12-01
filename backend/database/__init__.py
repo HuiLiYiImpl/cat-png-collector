@@ -221,10 +221,15 @@ class Database:
         self.conn.executemany("UPDATE assets SET duplicate_group=?,recommended=? WHERE id=?",
                               ((group, key == best, key) for key in matches))
 
-    def selected_assets(self, licenses, *, rated_only=False):
-        items = self._assets(self.read(
-            "SELECT * FROM assets WHERE status='selected' AND (NOT ? OR rating>0) ORDER BY id",
-            (rated_only,)))
+    def selected_assets(self, licenses, *, rated_only=False, asset_ids=None):
+        sql = "SELECT * FROM assets WHERE status='selected' AND (NOT ? OR rating>0)"
+        args = [rated_only]
+        if asset_ids is not None:
+            if not asset_ids:
+                return []
+            sql += " AND id IN (" + ",".join("?" for _ in asset_ids) + ")"
+            args.extend(asset_ids)
+        items = self._assets(self.read(sql + " ORDER BY id", args))
         if not licenses:
             return items
         selected = []

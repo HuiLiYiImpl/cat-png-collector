@@ -1,3 +1,4 @@
+import re
 import secrets
 from collections import Counter
 from typing import Annotated, Literal
@@ -7,12 +8,15 @@ from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from backend.config import INTEGRATION_TOKEN, STORAGE
+from backend.config import INTEGRATION_TOKEN, STORAGE, UNKNOWN_LICENSE
 
 Stars = Annotated[int, Field(strict=True, ge=1, le=5)]
 Rarity = Literal["R", "SR", "SSR", "UR"]
 RARITY_BY_STARS = {1: "R", 2: "R", 3: "SR", 4: "SSR", 5: "UR"}
 License = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+AssetId = Annotated[str, StringConstraints(min_length=1, max_length=80)]
+UNLICENSED = {"", UNKNOWN_LICENSE.upper(), "授权不明", "未授权", "无授权", "未知", "UNKNOWN",
+              "MISSING", "UNVERIFIED", "RESTRICTED", "FORBIDDEN", "ALL RIGHTS RESERVED"}
 MediaVariant = Literal["png", "webp", "thumbnail"]
 MEDIA = {
     "png": ("cropped_path", "image/png"),
@@ -28,9 +32,14 @@ class DrawRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     slots: list[Stars | Rarity | None] = Field(min_length=1, max_length=20)
-    exclude_ids: list[Annotated[str, StringConstraints(min_length=1, max_length=80)]] = Field(
-        default_factory=list, max_length=1000)
+    exclude_ids: list[AssetId] = Field(default_factory=list, max_length=1000)
     licenses: list[License] = Field(default_factory=list, max_length=50)
+    license_allowlist: list[License] = Field(default_factory=list, max_length=50)
+
+
+class AvailabilityRequest(BaseModel):
+    ids: list[AssetId] = Field(max_length=500)
+    license_allowlist: list[License] = Field(default_factory=list, max_length=50)
 
 
 async def require_token(credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]):
@@ -43,9 +52,35 @@ async def require_token(credentials: Annotated[HTTPAuthorizationCredentials | No
 router = APIRouter(prefix="/integration/v1", tags=["抽卡素材"], dependencies=[Depends(require_token)])
 
 
+def licensed_sources(asset, exact=(), allowed=()):
+    sources = []
+    for source in asset["sources"]:
+        license_name = source["license"].strip().upper()
+        if (license_name in UNLICENSED or license_name.startswith("ALL RIGHTS RESERVED")
+                or (exact and source["license"] not in exact)):
+            continue
+        is_nc = bool(re.search(r"\bNC\b", license_name))
+        if allowed and not any(
+            (not is_nc or re.search(r"\bNC\b", name))
+            and re.match(re.escape(name) + r"(?:$|[\s（(\-])", license_name)
+            for name in allowed
+        ):
+            continue
+        sources.append({**source, "license_status": "declared"})
+    return sources
+
+
+def publishable_assets(db, *, rated_only=False, ids=None, exact=(), allowlist=()):
+    allowed = {name.upper() for name in allowlist}
+    for item in db.selected_assets(set(), rated_only=rated_only, asset_ids=ids):
+        sources = licensed_sources(item, exact, allowed)
+        if sources:
+            yield {**item, "sources": sources}
+
+
 @router.get("/pool")
 async def pool(request: Request, response: Response, licenses: Annotated[list[License] | None, Query(max_length=50)] = None):
-    items = request.app.state.db.selected_assets(set(licenses or []))
+    items = publishable_assets(request.app.state.db, exact=set(licenses or []))
     counts = Counter(item["rating"] for item in items)
     unassigned = counts.pop(0, 0)
     tier_counts = Counter()
@@ -58,6 +93,14 @@ async def pool(request: Request, response: Response, licenses: Annotated[list[Li
         "stars": [{"stars": stars, "count": count} for stars, count in sorted(counts.items())],
         "rarities": [{"rarity": rarity, "count": count} for rarity, count in sorted(tier_counts.items())],
     }
+
+
+@router.post("/availability")
+async def availability(request: Request, response: Response, payload: AvailabilityRequest):
+    items = publishable_assets(request.app.state.db, rated_only=True, ids=tuple(dict.fromkeys(payload.ids)),
+                              allowlist=payload.license_allowlist)
+    response.headers["Cache-Control"] = NO_STORE
+    return {"ids": [item["id"] for item in items]}
 
 
 def draw_item(asset):
@@ -77,15 +120,15 @@ def draw_item(asset):
         "height": asset.get("processed_height", asset["height"]),
         "images": {variant: {"path": f"assets/{asset_id}/{variant}", "mime_type": mime_type}
                    for variant, (_, mime_type) in MEDIA.items()},
-        "sources": [{**source, "license_status": "declared" if source["license"] else "unknown"}
-                    for source in asset["sources"]],
+        "sources": asset["sources"],
     }
 
 
 @router.post("/draw")
 async def draw(request: Request, response: Response, payload: DrawRequest):
     excluded = set(payload.exclude_ids)
-    remaining = [item for item in request.app.state.db.selected_assets(set(payload.licenses), rated_only=True)
+    remaining = [item for item in publishable_assets(request.app.state.db, rated_only=True,
+                 exact=set(payload.licenses), allowlist=payload.license_allowlist)
                  if item["id"] not in excluded]
     needs = Counter(payload.slots)
     shortages = []
@@ -113,7 +156,7 @@ async def draw(request: Request, response: Response, payload: DrawRequest):
 @router.get("/assets/{asset_id}/{variant}")
 async def asset_image(request: Request, asset_id: str, variant: MediaVariant):
     item = request.app.state.db.asset(asset_id)
-    if not item or item["status"] != "selected" or item["rating"] == 0:
+    if not item or item["status"] != "selected" or item["rating"] == 0 or not licensed_sources(item):
         raise HTTPException(404, "素材当前不在抽卡池。", headers={"Cache-Control": NO_STORE})
     path_field, mime_type = MEDIA[variant]
     file = STORAGE / item[path_field]

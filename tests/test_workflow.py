@@ -416,7 +416,20 @@ class WorkflowTest(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             sources = response.json()["items"][0]["sources"]
             self.assertEqual([(src["website"], src["license"], src["license_status"]) for src in sources],
-                             [("local", "本地上传授权", "declared"), ("fixture", "", "unknown")])
+                             [("local", "本地上传授权", "declared")])
+            eligible = client.post("/integration/v1/availability", headers=self.integration_headers,
+                                   json={"ids": [asset["id"]], "license_allowlist": ["本地上传授权"]})
+            self.assertEqual(eligible.json(), {"ids": [asset["id"]]})
+
+        with closing(sqlite3.connect(self.data / "cats.db")) as conn, conn:
+            conn.execute("DELETE FROM asset_sources WHERE asset_id=? AND website='local'", (asset["id"],))
+        with TestClient(self.main.app) as client:
+            headers = self.integration_headers
+            self.assertEqual(client.get("/integration/v1/pool", headers=headers).json()["total"], 0)
+            self.assertEqual(client.post("/integration/v1/draw", headers=headers, json={"slots": [5]}).status_code, 409)
+            self.assertEqual(client.post("/integration/v1/availability", headers=headers,
+                                         json={"ids": [asset["id"]]}).json(), {"ids": []})
+            self.assertEqual(client.get(f"/integration/v1/assets/{asset['id']}/webp", headers=headers).status_code, 404)
 
     def test_lossy_cutout_webp_preserves_alpha(self):
         size = (1800, 1500)
