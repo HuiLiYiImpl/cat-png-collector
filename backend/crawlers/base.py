@@ -20,6 +20,7 @@ class Candidate:
     breed: str = ""
     width: int = 0
     height: int = 0
+    art_style: str = ""
 
 
 class SourceUnavailable(RuntimeError):
@@ -33,6 +34,7 @@ class Source:
     terms_url: str
     hosts: tuple[str, ...]
     enabled_default = True
+    respect_robots = True
     status_note = ""
     concurrency = 1
     interval = 0.5

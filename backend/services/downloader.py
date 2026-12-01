@@ -17,6 +17,11 @@ from backend.crawlers import SOURCES
 USER_AGENT = "CatPNGCollector/1.0 (local cat asset manager)"
 REDIRECTS = {301, 302, 303, 307, 308}
 COOLDOWNS: dict[str, float] = {}
+SECRET_QUERY_RE = re.compile(r"([?&](?:key|api_key|apikey|token|access_key)=)[^&#\s]+", re.IGNORECASE)
+
+
+def redact_url(value: object) -> str:
+    return SECRET_QUERY_RE.sub(r"\1***", str(value))
 
 
 class DownloadError(RuntimeError):
@@ -78,7 +83,7 @@ class Downloader:
                 return f"https://{parts.hostname}"
         except (KeyError, ValueError):
             pass
-        raise DownloadError(f"拒绝访问素材来源名单之外的 HTTPS 地址：{url}")
+        raise DownloadError(f"拒绝访问素材来源名单之外的 HTTPS 地址：{redact_url(url)}")
 
     @asynccontextmanager
     async def _send(self, url: str, source: str, concurrency: int, headers: dict[str, str] | None = None):
@@ -113,8 +118,9 @@ class Downloader:
     async def _request(self, url: str, source: str, concurrency: int,
                        headers: dict[str, str] | None = None, *, check_robots: bool = True):
         url = str(httpx.URL(url))
+        use_robots = check_robots and getattr(SOURCES.get(source), "respect_robots", True)
         for _ in range(6):
-            if check_robots:
+            if use_robots:
                 await self.check_allowed(url, source=source, concurrency=concurrency)
             async with self._send(url, source, concurrency, headers) as response:
                 if response.status_code not in REDIRECTS:
@@ -122,14 +128,14 @@ class Downloader:
                     return
                 location = response.headers.get("Location")
                 if not location:
-                    raise DownloadError(f"HTTP {response.status_code} 缺少重定向地址：{url}")
+                    raise DownloadError(f"HTTP {response.status_code} 缺少重定向地址：{redact_url(url)}")
                 url = str(httpx.URL(urljoin(url, location)))
                 # The gateway publishes a documentation redirect in place of a robots file.
-                if (not check_robots and response.url.host == "api.wikimedia.org"
+                if (not use_robots and response.url.host == "api.wikimedia.org"
                         and url == "https://www.mediawiki.org/wiki/Wikimedia_APIs"):
                     yield response
                     return
-        raise DownloadError(f"素材来源的重定向次数超过上限：{url}")
+        raise DownloadError(f"素材来源的重定向次数超过上限：{redact_url(url)}")
 
     @staticmethod
     def _expect_success(response: httpx.Response) -> None:
@@ -139,7 +145,7 @@ class Downloader:
         delay = retry_after(response.headers.get("Retry-After", ""))
         suffix = f"，Retry-After {int(delay) + 1} 秒" if delay else ""
         raise DownloadError(
-            f"HTTP {code}{suffix}：{response.url}",
+            f"HTTP {code}{suffix}：{redact_url(response.url)}",
             retryable=code in {408, 425, 429, 500, 502, 503, 504},
             status_code=code,
             delay=delay,
@@ -151,7 +157,8 @@ class Downloader:
                 return await operation()
             except (httpx.RequestError, TimeoutError) as error:
                 if attempt == self.retries:
-                    raise DownloadError(f"请求超时或网络中断：{error or type(error).__name__}", retryable=True) from error
+                    detail = redact_url(error) if str(error) else type(error).__name__
+                    raise DownloadError(f"请求超时或网络中断：{detail}", retryable=True) from error
             except DownloadError as error:
                 if not error.retryable or attempt == self.retries:
                     raise
@@ -164,7 +171,7 @@ class Downloader:
         data = bytearray()
         async for chunk in response.aiter_bytes(chunk_size=65536):
             if len(data) + len(chunk) > limit:
-                raise DownloadError(f"网页响应超过大小上限：{response.url}")
+                raise DownloadError(f"网页响应超过大小上限：{redact_url(response.url)}")
             data.extend(chunk)
         return bytes(data)
 
@@ -206,9 +213,9 @@ class Downloader:
         try:
             result = json.loads(content)
         except ValueError as error:
-            raise DownloadError(f"素材来源未返回有效 JSON：{url}") from error
+            raise DownloadError(f"素材来源未返回有效 JSON：{redact_url(url)}") from error
         if not isinstance(result, dict):
-            raise DownloadError(f"素材来源未返回预期的数据结构：{url}")
+            raise DownloadError(f"素材来源未返回预期的数据结构：{redact_url(url)}")
         return result
 
     async def download(self, url: str, part_path: Path, *, source: str, concurrency: int = 1) -> Path:

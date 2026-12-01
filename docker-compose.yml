@@ -16,6 +16,7 @@ services:
       CAT_MAX_BYTES: "${CAT_MAX_BYTES:-20971520}"
       CAT_MAX_PIXELS: "${CAT_MAX_PIXELS:-24000000}"
       CAT_INTEGRATION_TOKEN: "${CAT_INTEGRATION_TOKEN:-}"
+      CAT_PIXABAY_API_KEY: "${CAT_PIXABAY_API_KEY:-}"
     volumes:
       - cat_database:/app/data
       - cat_storage:/app/storage

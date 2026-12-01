@@ -548,6 +548,125 @@ class WorkflowTest(unittest.TestCase):
             self.assertEqual(cleared["card_desc"], "")
             self.assertEqual(cleared["card_stats"], {"cuteness": None, "clinginess": None, "appetite": None, "chaos": None})
 
+    def test_pixabay_full_art_and_cutout_collection(self):
+        from backend.crawlers.base import SourceUnavailable
+        from backend.crawlers.pixabay import PixabayCutout, PixabayPhoto
+        from backend.services.downloader import redact_url
+
+        self.assertEqual(
+            redact_url("https://pixabay.com/api/?key=secret-123&q=cat"),
+            "https://pixabay.com/api/?key=***&q=cat",
+        )
+
+        # Without API key configured, Pixabay defaults to disabled and fails cleanly.
+        with patch.dict(os.environ, {"CAT_PIXABAY_API_KEY": ""}):
+            photo_src = PixabayPhoto()
+            self.assertFalse(photo_src.enabled_default)
+            with self.assertRaises(SourceUnavailable):
+                async def consume():
+                    async for _ in photo_src.discover(None, ["cat"], 5):
+                        pass
+                asyncio.run(consume())
+
+        cutout_png = fixtures()[0]
+        with Image.new("RGB", (900, 1200), (240, 180, 150)) as rgb:
+            ImageDraw.Draw(rgb).ellipse((150, 200, 750, 950), fill=(90, 65, 50))
+            full_art_jpg = image_bytes(rgb, "JPEG", quality=90)
+
+        seen_params = []
+
+        class MockPixabayDownloader:
+            def __init__(self, **settings):
+                self.notices = []
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_):
+                pass
+
+            async def get_json(self, url, *, source, concurrency=1, params=None):
+                seen_params.append((source, dict(params or {})))
+                if source == "pixabay":
+                    return {
+                        "totalHits": 2,
+                        "hits": [
+                            {
+                                "id": 1001,
+                                "pageURL": "https://pixabay.com/photos/dog-1001/",
+                                "tags": "golden retriever, dog, park",
+                                "largeImageURL": "https://pixabay.com/get/dog.jpg",
+                                "imageWidth": 1200,
+                                "imageHeight": 900,
+                                "user": "DogFan",
+                            },
+                            {
+                                "id": 2002,
+                                "pageURL": "https://pixabay.com/photos/ragdoll-cat-2002/",
+                                "tags": "ragdoll, cat, fluffy kitten",
+                                "largeImageURL": "https://pixabay.com/get/ragdoll.jpg",
+                                "imageWidth": 900,
+                                "imageHeight": 1200,
+                                "user": "CatLens",
+                            },
+                        ],
+                    }
+                return {
+                    "totalHits": 1,
+                    "hits": [
+                        {
+                            "id": 3003,
+                            "pageURL": "https://pixabay.com/illustrations/cat-3003/",
+                            "tags": "cute cat, kitten, isolated",
+                            "largeImageURL": "https://cdn.pixabay.com/photo/cat-cutout.png",
+                            "imageWidth": 800,
+                            "imageHeight": 800,
+                            "user": "CutoutArt",
+                        },
+                    ],
+                }
+
+            async def download(self, url, destination, **settings):
+                destination.write_bytes(full_art_jpg if url.endswith(".jpg") else cutout_png)
+
+        with (
+            patch.dict(os.environ, {"CAT_PIXABAY_API_KEY": "test-pixabay-key"}),
+            patch("backend.services.tasks.Downloader", MockPixabayDownloader),
+            TestClient(self.main.app) as client,
+        ):
+            sources = {item["id"]: item for item in client.get("/api/sources").json()}
+            self.assertTrue(sources["pixabay"]["enabled"])
+            self.assertTrue(sources["pixabay_png"]["enabled"])
+
+            task = client.post("/api/tasks", json={
+                "sources": ["pixabay", "pixabay_png"],
+                "keywords": ["布偶猫"],
+                "limit": 4,
+            })
+            self.assertEqual(task.status_code, 201)
+            finished = self.wait_task(client, task.json()["id"], "completed")
+            self.assertEqual(finished["accepted"], 2)
+            self.assertEqual(finished["failed"], 0)
+            self.assertEqual(finished["skipped"], 0)
+
+            items = client.get("/api/assets").json()["items"]
+            by_source = {item["sources"][0]["website"]: item for item in items}
+            jpg_asset = by_source["pixabay"]
+            png_asset = by_source["pixabay_png"]
+            self.assertEqual((jpg_asset["artStyle"], jpg_asset["hasAlpha"], jpg_asset["breed"]),
+                             ("full_art", False, "ragdoll"))
+            self.assertEqual(jpg_asset["sources"][0]["license"], "Pixabay License")
+            self.assertEqual((png_asset["artStyle"], png_asset["hasAlpha"]), ("cutout", True))
+
+            # Verify Pixabay License passes MEOWVERSE's PIXABAY allowlist!
+            self.assertEqual(client.patch(f"/api/assets/{jpg_asset['id']}", json={"status": "selected", "rating": 5}).status_code, 200)
+            draw = client.post("/integration/v1/draw", headers=self.integration_headers,
+                               json={"slots": [5], "license_allowlist": ["PIXABAY"]})
+            self.assertEqual(draw.status_code, 200)
+            self.assertEqual(draw.json()["items"][0]["id"], jpg_asset["id"])
+            self.assertEqual(draw.json()["items"][0]["artStyle"], "full_art")
+            self.assertTrue(any(p.get("q") == "ragdoll cat" for src, p in seen_params if src == "pixabay"))
+
 
 if __name__ == "__main__":
     unittest.main()

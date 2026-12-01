@@ -167,7 +167,7 @@ class Collector:
                                           concurrency=source.concurrency)
                 downloaded = True
                 self.db.finish_candidate(row["id"], "working", True)
-            asset_id, status = await self.ingest(path, candidate)
+            asset_id, status = await self.ingest(path, candidate, art_style=candidate.get("art_style") or None)
             verb = "入库" if status == "accepted" else "精确重复，合并来源"
             self.db.log(task_id, f"{verb} · {asset_id} · {title}")
         except InvalidImage as exc:

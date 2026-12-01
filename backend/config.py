@@ -9,7 +9,12 @@ FRONTEND = ROOT / "frontend" / "dist"
 MAX_BYTES = int(os.getenv("CAT_MAX_BYTES", 20 * 1024 * 1024))
 MAX_PIXELS = int(os.getenv("CAT_MAX_PIXELS", 24_000_000))
 INTEGRATION_TOKEN = os.getenv("CAT_INTEGRATION_TOKEN", "").strip()
+PIXABAY_API_KEY = os.getenv("CAT_PIXABAY_API_KEY", "").strip()
 DOWNLOAD_WORKERS = max(1, min(3, int(os.getenv("CAT_DOWNLOAD_WORKERS", 3))))
+
+
+def pixabay_api_key() -> str:
+    return os.getenv("CAT_PIXABAY_API_KEY", "").strip()
 USER_AGENT = os.getenv("CAT_USER_AGENT", "CatPNGCollector/1.0 (local photo review; Python/httpx)")
 DEFAULT_LIMIT = 300
 UNKNOWN_LICENSE = "授权未明确"

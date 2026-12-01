@@ -24,7 +24,15 @@ export const number = (value = 0) => Number(value).toLocaleString('zh-CN')
 export const percent = (value) => value == null ? '—' : `${(Number(value) * 100).toFixed(1)}%`
 export const date = (value) => value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—'
 export const statusLabels = { pending: '待审核', selected: '已选中', rejected: '已淘汰' }
-export const knownSources = { wikimedia: 'Wikimedia Commons', pngimg: 'PNGimg', purepng: 'PurePNG', freepngimg: 'FreePNGimg', local: '本地导入' }
+export const knownSources = {
+  wikimedia: 'Wikimedia Commons',
+  pngimg: 'PNGimg',
+  purepng: 'PurePNG',
+  freepngimg: 'FreePNGimg',
+  pixabay: 'Pixabay 猫咪写真',
+  pixabay_png: 'Pixabay 透明抠图',
+  local: '本地导入',
+}
 export const sourceLabel = (id) => knownSources[id] || id || '本地导入'
 export const backgrounds = [
   { id: 'checker', label: '透明棋盘格', color: '#c9cacc' },
