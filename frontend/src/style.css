@@ -115,7 +115,8 @@ textarea { resize: vertical; line-height: 1.55; }
 .search-box .icon-btn { width: 25px; flex-basis: 25px; min-height: 27px; margin-right: 2px; }
 .inspector-trigger { display: none; }
 .no-inspector .inspector-trigger { display: inline-flex; }
-.gallery-tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 45px; padding: 0 20px; border-top: 1px solid var(--soft-edge); border-bottom: 1px solid var(--soft-edge); background: #202126; }
+.gallery-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; min-height: 45px; padding: 6px 20px; border-top: 1px solid var(--soft-edge); border-bottom: 1px solid var(--soft-edge); background: #202126; }
+.gallery-filter-controls { flex-wrap: wrap; }
 .backgrounds { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .backgrounds > span { color: var(--quiet); margin-right: 3px; font-size: 12px; white-space: nowrap; }
 .swatch, .custom-swatch { width: 21px; height: 21px; padding: 0; border: 1px solid #7f8189; border-radius: 5px; flex: 0 0 21px; }
@@ -145,6 +146,7 @@ textarea { resize: vertical; line-height: 1.55; }
 .asset-open:focus-visible { outline-offset: -3px; }
 .asset-photo { width: 100%; flex: 1; min-height: 0; position: relative; display: grid; place-items: center; overflow: hidden; }
 .asset-photo img { display: block; width: 100%; height: 100%; padding: 11px; object-fit: contain; pointer-events: none; }
+.asset-photo.is-full-art img { padding: 0; object-fit: cover; }
 .preview-surface { background-color: var(--preview-custom, #768573); }
 .bg-checker {
   --tile: 10px;
@@ -158,6 +160,7 @@ textarea { resize: vertical; line-height: 1.55; }
 .bg-night { background-color: #111a30; background-image: radial-gradient(1px 1px at 19% 19%, #b2c3da 95%, transparent), radial-gradient(1px 1px at 63% 29%, #9eacc8 95%, transparent), radial-gradient(1px 1px at 41% 65%, #9eacc8 95%, transparent), radial-gradient(1px 1px at 88% 76%, #bccded 95%, transparent); }
 .photo-badges { position: absolute; top: 8px; left: 8px; display: flex; gap: 4px; }
 .photo-flag { display: inline-grid; place-items: center; min-width: 21px; height: 22px; padding: 0 4px; border-radius: 4px; background: #312724; color: #ffd3bb; }
+.photo-flag.is-full-art { font-size: 10px; font-weight: 650; padding: 0 5px; background: #232632e6; color: #dbe5ff; border: 1px solid #4c5370; }
 .asset-rating { position: absolute; left: 8px; bottom: 8px; display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px; border-radius: 4px; background: #292b34; color: #e3e4eb; font-size: 11px; font-weight: 650; line-height: 1; }
 .asset-rating.rated { background: #3a281a; color: #ffd1a8; }
 .asset-rating.rated svg { fill: currentColor; }
@@ -175,6 +178,7 @@ textarea { resize: vertical; line-height: 1.55; }
 .asset-dimensions { flex: none; color: var(--quiet); font-size: 10px; white-space: nowrap; }
 .asset-meta { min-width: 0; display: flex; align-items: center; gap: 5px; color: #b7b9c3; font-size: 10px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .asset-source { min-width: 0; overflow: hidden; flex: 1; text-overflow: ellipsis; }
+.asset-card-title { min-width: 0; overflow: hidden; flex: 1; text-overflow: ellipsis; color: #f6b892; font-weight: 600; }
 .meta-divider { height: 3px; width: 3px; border-radius: 50%; background: currentColor; opacity: .7; flex: none; }
 .status-tiny { flex-shrink: 0; color: #c2b8ae; }
 .status-tiny.selected { color: var(--green); }
@@ -400,7 +404,7 @@ kbd { min-width: 17px; padding: 1px 4px; border: 1px solid #686974; border-radiu
   .gallery-heading { min-height: 65px; padding: 10px 12px; gap: 8px; }
   .gallery-title h1 { font-size: 18px; }
   .gallery-title p { font-size: 11px; }
-  .gallery-tools { padding: 0 12px; }
+  .gallery-tools { padding: 6px 12px; }
   .backgrounds > span { display: none; }
   .backgrounds { gap: 6px; }
   .swatch, .custom-swatch { width: 19px; height: 19px; flex-basis: 19px; }

@@ -22,7 +22,7 @@ const views = [
 const sidebarFilters = [['sources', 'source', '素材来源', Globe], ['breeds', 'breed', '猫咪品种', PawPrint]]
 const stats = [['素材总数', 'total'], ['已下载', 'downloaded'], ['待审核', 'pending'], ['已选中', 'selected'], ['已淘汰', 'rejected'], ['重复图片', 'duplicates'], ['磁盘占用', 'disk_bytes']]
 const view = ref('all')
-const filters = reactive({ source: '', breed: '', grade: '', group: '', sort: 'newest' })
+const filters = reactive({ source: '', breed: '', grade: '', stars: '', artStyle: '', group: '', sort: 'newest' })
 const search = ref('')
 const queryText = ref('')
 const data = shallowRef([])
@@ -78,7 +78,7 @@ const applied = computed(() => sidebarFilters.filter(([, key]) => filters[key]).
 const activeTask = computed(() => tasks.value.find((task) => ['queued', 'running', 'pausing', 'paused'].includes(task.status)))
 const reviewAsset = computed(() => review.value?.queue[review.value.index])
 const sourceCount = computed(() => overview.value.filters?.sources?.length ?? 0)
-const emptyView = computed(() => view.value === 'all' && !queryText.value && !applied.value.length && !filters.grade && !overview.value.total ? 'library-empty' : view.value)
+const emptyView = computed(() => view.value === 'all' && !queryText.value && !applied.value.length && !filters.grade && !filters.stars && !filters.artStyle && !overview.value.total ? 'library-empty' : view.value)
 
 function flash(message, type = 'ok') {
   clearTimeout(toastTimer)
@@ -162,7 +162,7 @@ function selectFilter(key, value) {
 }
 function groupView(group) {
   selectView('duplicates')
-  filters.source = filters.breed = filters.grade = ''
+  filters.source = filters.breed = filters.grade = filters.stars = filters.artStyle = ''
   search.value = queryText.value = ''
   filters.group = group
   filters.sort = 'quality'
@@ -450,6 +450,8 @@ onBeforeUnmount(() => {
             <input v-model="custom" type="color" class="custom-swatch" :class="{chosen: background === 'custom'}" aria-label="自定义背景颜色" title="自定义背景颜色" @input="background = 'custom'" @click="background = 'custom'" />
           </div>
           <div class="gallery-filter-controls">
+            <label class="inline-select"><select v-model="filters.stars" aria-label="抽卡星级"><option value="">所有星级</option><option value="5">5 星 (UR)</option><option value="4">4 星 (SSR)</option><option value="3">3 星 (SR)</option><option value="2">2 星 (R)</option><option value="1">1 星 (R)</option><option value="0">未评星</option></select><ChevronDown :size="13" /></label>
+            <label class="inline-select"><select v-model="filters.artStyle" aria-label="画面类型"><option value="">全部画面</option><option value="cutout">透明抠图</option><option value="full_art">满版写真</option></select><ChevronDown :size="13" /></label>
             <label class="inline-select icon-select"><ListFilter :size="15" /><select v-model="filters.grade" aria-label="尺寸等级"><option value="">所有尺寸</option><option v-for="grade in ['S','A','B','C']" :key="grade" :value="grade">尺寸 {{ grade }}</option></select><ChevronDown :size="13" /></label>
             <label class="inline-select"><select v-model="filters.sort" aria-label="排序方式"><option value="newest">最新入库</option><option value="oldest">最早入库</option><option value="quality">尺寸优先</option><option value="rating">星级优先</option></select><ChevronDown :size="13" /></label>
           </div>

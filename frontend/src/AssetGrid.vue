@@ -160,17 +160,18 @@ onBeforeUnmount(() => {
         :class="{active: activeId === item.id, marked: selected.has(item.id)}"
         :style="{width: `${cardWidth}px`, height: `${cardHeight}px`, transform: `translate(${x}px,${y}px)`}">
         <button class="asset-open" :aria-label="`查看 ${title(item)}，${item.rating ? `${item.rating} 星` : '未评星'}`" @click="open($event, item)" @dblclick="!boxMode && emit('review', item)">
-          <div class="asset-photo preview-surface" :class="`bg-${background}`" :style="{'--preview-custom': custom}">
+          <div class="asset-photo preview-surface" :class="[`bg-${background}`, {'is-full-art': item.artStyle === 'full_art'}]" :style="{'--preview-custom': custom}">
             <img :src="media(item.thumbnail_path)" :alt="title(item)" decoding="async" draggable="false" />
             <span class="asset-rating" :class="{rated: item.rating > 0}" title="人工抽卡星级"><Star :size="13" aria-hidden="true" /> {{ item.rating > 0 ? `${item.rating} 星` : '未评星' }}</span>
             <div class="photo-badges">
+              <span v-if="item.artStyle === 'full_art'" class="photo-flag is-full-art" title="满版写真素材">满版</span>
               <span v-if="item.transparency_anomaly || item.checkerboard_suspect" class="photo-flag" title="透明异常"><ScanLine :size="13" /></span>
               <span v-if="item.duplicate_group" class="photo-flag" :title="item.recommended ? '疑似重复中的推荐版本' : '疑似重复'"><Layers :size="13" /></span>
             </div>
           </div>
           <span class="asset-caption">
             <span class="asset-title-line"><strong>{{ title(item) }}</strong><span v-if="item.grade" class="asset-dimensions" :title="`尺寸等级 ${item.grade}`">尺寸 {{ item.grade }}</span></span>
-            <span class="asset-meta"><span>{{ number(item.width) }} × {{ number(item.height) }}</span><span class="meta-divider" aria-hidden="true"></span><span class="asset-source">{{ sourceLabel(item.sources?.[0]?.website) }}</span><span class="status-tiny" :class="item.status" :title="statusLabels[item.status]">{{ statusLabels[item.status] }}</span></span>
+            <span class="asset-meta"><span v-if="item.card_title" class="asset-card-title" :title="`卡面称号：${item.card_title}`">♥ {{ item.card_title }}</span><template v-else><span>{{ number(item.width) }} × {{ number(item.height) }}</span><span class="meta-divider" aria-hidden="true"></span><span class="asset-source">{{ sourceLabel(item.sources?.[0]?.website) }}</span></template><span class="status-tiny" :class="item.status" :title="statusLabels[item.status]">{{ statusLabels[item.status] }}</span></span>
           </span>
         </button>
         <button class="floating-control asset-favorite" :class="{'is-favorite': item.favorite}" :title="item.favorite ? '取消收藏' : '收藏'"
