@@ -208,11 +208,15 @@ async function patch(asset, changes, acknowledge = false, record = true) {
   if (!asset || patchBusy.value) return null
   patchBusy.value = true
   try {
-    const previous = Object.fromEntries(Object.keys(changes).map((key) => [key, asset[key]]))
-    const saved = await request(`/api/assets/${encodeURIComponent(asset.id)}`, { method: 'PATCH', body: changes })
+    const autoRate = record && changes.status === 'selected' && changes.rating === undefined && !asset.rating
+    const body = autoRate ? { ...changes, auto_rate: true } : changes
+    const previous = Object.fromEntries(Object.keys(changes).filter((key) => key !== 'auto_rate').map((key) => [key, asset[key]]))
+    const saved = await request(`/api/assets/${encodeURIComponent(asset.id)}`, { method: 'PATCH', body })
+    if (autoRate && saved.rating !== asset.rating && !('rating' in previous)) previous.rating = asset.rating
     if (record) undo.value = { id: asset.id, previous }
     replaceAsset(saved)
     if (acknowledge) flash('卡面信息已保存')
+    else if (autoRate && saved.rating > 0) flash(`已选中 · 随机分配 ${saved.rating} 星`)
     if (Object.keys(changes).some((key) => ['status', 'favorite', 'breed', 'name', 'rating'].includes(key))) await refresh()
     return saved
   } catch (problem) { failure(problem); return null } finally { patchBusy.value = false }
@@ -237,7 +241,9 @@ async function batch(changes) {
     popup.value = ''
     selected.value = new Set()
     await refresh()
-    flash(`已更新 ${number(updated)} 张素材`)
+    flash(changes.status === 'selected' && changes.auto_rate
+      ? `已选中 ${number(updated)} 张素材（未评星已随机 1–4 星）`
+      : `已更新 ${number(updated)} 张素材`)
   } catch (problem) { failure(problem) } finally { busy.value = false }
 }
 
@@ -460,7 +466,7 @@ onBeforeUnmount(() => {
         <div v-if="selected.size" class="batch-bar">
           <strong>已框选 {{ number(selected.size) }} 张</strong>
           <button class="btn" :disabled="busy" @click="batch({ favorite: true })"><Heart :size="14" /> 批量收藏</button>
-          <button class="btn" :disabled="busy" @click="batch({ status: 'selected' })"><Check :size="14" /> 批量选中</button>
+          <button class="btn" :disabled="busy" @click="batch({ status: 'selected', auto_rate: true })"><Check :size="14" /> 批量选中</button>
           <button class="btn" :disabled="busy" @click="batch({ status: 'rejected' })"><Archive :size="14" /> 批量淘汰</button>
           <button class="icon-btn" aria-label="清除批量选择" @click="selected = new Set()"><X :size="16" /></button>
         </div>

@@ -1,4 +1,5 @@
 import json
+import secrets
 import sqlite3
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -8,6 +9,12 @@ from uuid import uuid4
 from backend.config import LOCAL_UPLOAD_LICENSE, UNKNOWN_LICENSE
 from backend.services.deduplicator import is_similar
 from backend.services.validator import InvalidImage
+
+_rng = secrets.SystemRandom()
+
+
+def random_auto_rating() -> int:
+    return _rng.randint(1, 4)
 
 VIEWS = {
     "all": "1",
@@ -195,14 +202,17 @@ class Database:
         result["filters"] = filters
         return result
 
-    def patch_assets(self, ids, patch):
+    def patch_assets(self, ids, patch, *, auto_rate=False):
         updated = 0
         with self.conn:
             for asset_id in dict.fromkeys(ids):
-                row = self.read("SELECT card_stats FROM assets WHERE id=?", (asset_id,)).fetchone()
+                row = self.read("SELECT rating, card_stats FROM assets WHERE id=?", (asset_id,)).fetchone()
                 if row is None:
                     continue
                 changes = patch.copy()
+                if (auto_rate and changes.get("status") == "selected"
+                        and not changes.get("rating") and row["rating"] == 0):
+                    changes["rating"] = random_auto_rating()
                 if "card_stats" in changes:
                     merged_stats = normalize_card_stats(row["card_stats"])
                     incoming = changes["card_stats"]

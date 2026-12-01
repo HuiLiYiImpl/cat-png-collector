@@ -97,7 +97,7 @@ function save() {
           <span class="muted detail-id">{{ asset.id }}</span>
         </div>
         <div class="detail-actions">
-          <button class="btn good" :disabled="asset.status === 'selected'" @click="emit('patch', asset, {status: 'selected'})"><Check :size="16" /> 选中</button>
+          <button class="btn good" :disabled="asset.status === 'selected'" title="选中（未评星将自动随机 1–4 星）" @click="emit('patch', asset, {status: 'selected'})"><Check :size="16" /> 选中</button>
           <button class="btn subtle-danger" :disabled="asset.status === 'rejected'" @click="emit('patch', asset, {status: 'rejected'})"><X :size="16" /> 淘汰</button>
           <button v-if="asset.status !== 'pending'" class="btn" title="移回待审核" @click="emit('patch', asset, {status: 'pending'})">待审核</button>
         </div>

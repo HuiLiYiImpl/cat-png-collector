@@ -24,6 +24,7 @@ function prefillCardProfile() {
 function submit() {
   const { name, stats, ...metadata } = draft
   if (files.value.length === 1 && name.trim()) metadata.name = name.trim()
+  if (metadata.status === 'selected' && !metadata.rating) metadata.auto_rate = true
   const cardStats = {}
   for (const { key } of cardStatFields) {
     const parsed = parseStatInput(stats[key])
@@ -52,7 +53,7 @@ function submit() {
         </label>
         <label>抽卡星级
           <select v-model.number="draft.rating" :disabled="busy">
-            <option :value="0">未评星</option>
+            <option :value="0">未评星（直接通过时随机 1–4 星）</option>
             <option v-for="rating in 5" :key="rating" :value="rating">{{ rating }} 星</option>
           </select>
         </label>
@@ -63,7 +64,7 @@ function submit() {
           </select>
         </label>
       </div>
-      <p v-if="draft.status === 'selected' && draft.rating === 0">直接通过后，补评星级即可进入抽卡池。</p>
+      <p v-if="draft.status === 'selected' && draft.rating === 0">直接通过且未选星时，每张素材将自动随机分配 1–4 星并进入抽卡池。</p>
       <div class="form-two-col upload-fields">
         <label v-if="files.length <= 1">猫咪名称
           <input v-model="draft.name" maxlength="200" placeholder="默认使用文件名" :disabled="busy" />

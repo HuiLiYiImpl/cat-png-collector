@@ -667,6 +667,39 @@ class WorkflowTest(unittest.TestCase):
             self.assertEqual(draw.json()["items"][0]["artStyle"], "full_art")
             self.assertTrue(any(p.get("q") == "ragdoll cat" for src, p in seen_params if src == "pixabay"))
 
+    def test_auto_rate_on_select_preserves_manual_stars(self):
+        png_a, png_b = fixtures()
+        with Image.new("RGB", (60, 60), "orange") as c_img:
+            jpg_c = image_bytes(c_img, "JPEG")
+        with Image.new("RGB", (60, 60), "navy") as d_img:
+            jpg_d = image_bytes(d_img, "JPEG")
+        with TestClient(self.main.app) as client:
+            (a,) = self.import_images(client, [("a.png", png_a)])
+            (b,) = self.import_images(client, [("b.png", png_b)], rating=5)
+            # 1. Selecting an unrated asset with auto_rate assigns 1..4 stars
+            res_a = client.patch(f"/api/assets/{a['id']}", json={"status": "selected", "auto_rate": True})
+            self.assertEqual(res_a.status_code, 200)
+            self.assertIn(res_a.json()["rating"], {1, 2, 3, 4})
+            # 2. Selecting an already 5-star asset with auto_rate preserves 5 stars
+            res_b = client.patch(f"/api/assets/{b['id']}", json={"status": "selected", "auto_rate": True})
+            self.assertEqual(res_b.status_code, 200)
+            self.assertEqual(res_b.json()["rating"], 5)
+            # 3. Batch select auto-rates unrated items and preserves manually rated ones
+            self.assertEqual(client.patch(f"/api/assets/{a['id']}", json={"status": "pending", "rating": 0}).status_code, 200)
+            self.assertEqual(client.patch(f"/api/assets/{b['id']}", json={"status": "pending", "rating": 5}).status_code, 200)
+            batch = client.post("/api/assets/batch", json={
+                "ids": [a["id"], b["id"]], "patch": {"status": "selected", "auto_rate": True},
+            })
+            self.assertEqual(batch.status_code, 200)
+            items = {item["id"]: item for item in client.get("/api/assets").json()["items"]}
+            self.assertIn(items[a["id"]]["rating"], {1, 2, 3, 4})
+            self.assertEqual(items[b["id"]]["rating"], 5)
+            # 4. Upload direct-select auto-rates unrated files & respects manual 5-star choice
+            (c,) = self.import_images(client, [("c.jpg", jpg_c)], artStyle="full_art", status="selected", rating=0, auto_rate=True)
+            (d,) = self.import_images(client, [("d.jpg", jpg_d)], artStyle="full_art", status="selected", rating=5, auto_rate=True)
+            self.assertIn(c["rating"], {1, 2, 3, 4})
+            self.assertEqual(d["rating"], 5)
+
 
 if __name__ == "__main__":
     unittest.main()

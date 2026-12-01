@@ -14,7 +14,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError
 
 from backend.config import DATA, DEFAULT_LIMIT, FRONTEND, KEYWORDS, MAX_BYTES, STORAGE
 from backend.crawlers import SOURCES, Candidate
-from backend.database import SORTS, VIEWS, Database, encode
+from backend.database import SORTS, VIEWS, Database, encode, random_auto_rating
 from backend.integration import router as integration_router
 from backend.services.exporter import export_selected
 from backend.services.tasks import Collector
@@ -40,6 +40,7 @@ class AssetPatch(BaseModel):
     status: Literal["pending", "selected", "rejected"] | None = None
     favorite: bool | None = None
     rating: int | None = Field(default=None, ge=0, le=5, validation_alias=AliasChoices("rating", "stars"))
+    auto_rate: bool = False
     name: str | None = Field(default=None, max_length=200)
     breed: str | None = Field(default=None, max_length=120)
     card_title: str | None = Field(default=None, max_length=60, validation_alias=AliasChoices("card_title", "cardTitle"))
@@ -47,7 +48,7 @@ class AssetPatch(BaseModel):
     card_stats: CardStatsPatch | None = Field(default=None, validation_alias=AliasChoices("card_stats", "cardStats"))
 
     def changes(self):
-        changes = self.model_dump(exclude_unset=True, exclude_none=True)
+        changes = self.model_dump(exclude={"auto_rate"}, exclude_unset=True, exclude_none=True)
         for key, value in changes.items():
             if isinstance(value, str):
                 changes[key] = value.strip()
@@ -156,22 +157,26 @@ async def assets(
 @app.patch("/api/assets/{asset_id}")
 async def patch_asset(request: Request, asset_id: str, payload: AssetPatch):
     db = request.app.state.db
-    if not db.patch_assets([asset_id], payload.changes()):
+    if not db.patch_assets([asset_id], payload.changes(), auto_rate=payload.auto_rate):
         raise HTTPException(404, "素材不存在。")
     return db.asset(asset_id)
 
 
 @app.post("/api/assets/batch")
 async def patch_batch(request: Request, payload: BatchPatch):
-    return {"updated": request.app.state.db.patch_assets(payload.ids, payload.patch.changes())}
+    return {"updated": request.app.state.db.patch_assets(
+        payload.ids, payload.patch.changes(), auto_rate=payload.patch.auto_rate)}
 
 
 @app.post("/api/import")
 async def import_assets(request: Request, files: Annotated[list[UploadFile], File()],
                         metadata: Annotated[str, Form()] = ""):
+    auto_rate = False
     if metadata:
         try:
-            changes = ImportMetadata.model_validate_json(metadata).changes()
+            parsed_meta = ImportMetadata.model_validate_json(metadata)
+            changes = parsed_meta.changes()
+            auto_rate = parsed_meta.auto_rate
         except ValidationError as exc:
             raise HTTPException(422, exc.errors(include_url=False, include_context=False, include_input=False)) from exc
     else:
@@ -190,8 +195,11 @@ async def import_assets(request: Request, files: Annotated[list[UploadFile], Fil
                         raise InvalidImage(f"文件大于 {MAX_BYTES // (1024 * 1024)} MB。")
                     output.write(chunk)
             candidate = Candidate(website="local", page_url="", image_url="", title=PurePath(name).stem)
+            file_changes = changes.copy()
+            if auto_rate and file_changes.get("status") == "selected" and not file_changes.get("rating"):
+                file_changes["rating"] = random_auto_rating()
             asset_id, status = await request.app.state.collector.ingest(
-                path, asdict(candidate), changes, art_style=art_style, local_import=True)
+                path, asdict(candidate), file_changes, art_style=art_style, local_import=True)
             result["merged" if status == "merged" else "imported"] += 1
             result["items"].append(request.app.state.db.asset(asset_id))
         except (InvalidImage, OSError) as exc:
