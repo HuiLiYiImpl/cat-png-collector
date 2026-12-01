@@ -77,15 +77,19 @@ class Database:
 
     def _migrate_schema(self):
         existing = {row["name"] for row in self.read("PRAGMA table_info(assets)")}
-        migrations = (
+        additions = (
             ("card_title", "TEXT NOT NULL DEFAULT ''"),
             ("card_desc", "TEXT NOT NULL DEFAULT ''"),
             ("card_stats", "TEXT NOT NULL DEFAULT '{}'"),
         )
+        removals = ("color", "pose", "notes", "rarity", "tags")
         with self.conn:
-            for column, definition in migrations:
+            for column, definition in additions:
                 if column not in existing:
                     self.read(f"ALTER TABLE assets ADD COLUMN {column} {definition}")
+            for column in removals:
+                if column in existing:
+                    self.read(f"ALTER TABLE assets DROP COLUMN {column}")
 
     def write(self, sql, args=()):
         with self.conn:
@@ -119,7 +123,6 @@ class Database:
             asset["stars"] = asset["rating"]
             for field in ("favorite", "recommended"):
                 asset[field] = bool(asset[field])
-            asset["tags"] = json.loads(asset["tags"])
             asset["card_title"] = asset.get("card_title") or ""
             asset["card_desc"] = asset.get("card_desc") or ""
             asset["card_stats"] = normalize_card_stats(asset.get("card_stats"))
@@ -140,10 +143,10 @@ class Database:
     def asset(self, asset_id):
         return next(iter(self._assets(self.read("SELECT * FROM assets WHERE id=?", (asset_id,)))), None)
 
-    def assets(self, *, view, sort, source, breed, color, pose, q, grade, group, limit, offset,
+    def assets(self, *, view, sort, source, breed, q, grade, group, limit, offset,
                stars=None, art_style=None):
         clauses, args = [VIEWS[view]], []
-        for col, value in (("breed", breed), ("color", color), ("pose", pose), ("duplicate_group", group),
+        for col, value in (("breed", breed), ("duplicate_group", group),
                            ("json_extract(measurements,'$.grade')", grade)):
             if value:
                 clauses.append(f"{col}=?")
@@ -159,8 +162,8 @@ class Database:
             args.append(source)
         if q:
             for term in q.split():
-                clauses.append("instr(lower(id||' '||title||' '||name||' '||breed||' '||color||' '||"
-                               "pose||' '||card_title||' '||card_desc||' '||tags||' '||notes), lower(?))>0")
+                clauses.append("instr(lower(id||' '||title||' '||name||' '||breed||' '||"
+                               "card_title||' '||card_desc), lower(?))>0")
                 args.append(term)
         where = " AND ".join(clauses)
         total = self.read(f"SELECT COUNT(*) FROM assets WHERE {where}", args).fetchone()[0]
@@ -177,32 +180,29 @@ class Database:
         result["downloaded"] = self.read("SELECT COUNT(*) FROM assets WHERE EXISTS ("
                                          "SELECT 1 FROM asset_sources WHERE asset_id=assets.id AND website<>'local')"
                                          ).fetchone()[0]
-        filters = {}
-        for key, column in (("breeds", "breed"), ("colors", "color"), ("poses", "pose")):
-            filters[key] = [dict(r) for r in self.read(
-                f"SELECT {column} AS value, COUNT(*) AS count FROM assets "
-                f"WHERE {column}<>'' GROUP BY {column} ORDER BY count DESC,value")]
-        filters["sources"] = [dict(r) for r in self.read(
-            "SELECT website AS value,COUNT(DISTINCT asset_id) AS count FROM asset_sources "
-            "GROUP BY website ORDER BY count DESC,value")]
-        filters["licenses"] = [dict(r) for r in self.read(
-            f"SELECT COALESCE(NULLIF({SOURCE_LICENSE_SQL},''),?) AS value,COUNT(DISTINCT asset_id) AS count "
-            "FROM asset_sources JOIN assets ON assets.id=asset_id WHERE status='selected' "
-            "GROUP BY value ORDER BY count DESC,value", (LOCAL_UPLOAD_LICENSE, UNKNOWN_LICENSE))]
+        filters = {
+            "breeds": [dict(r) for r in self.read(
+                "SELECT breed AS value, COUNT(*) AS count FROM assets "
+                "WHERE breed<>'' GROUP BY breed ORDER BY count DESC,value")],
+            "sources": [dict(r) for r in self.read(
+                "SELECT website AS value,COUNT(DISTINCT asset_id) AS count FROM asset_sources "
+                "GROUP BY website ORDER BY count DESC,value")],
+            "licenses": [dict(r) for r in self.read(
+                f"SELECT COALESCE(NULLIF({SOURCE_LICENSE_SQL},''),?) AS value,COUNT(DISTINCT asset_id) AS count "
+                "FROM asset_sources JOIN assets ON assets.id=asset_id WHERE status='selected' "
+                "GROUP BY value ORDER BY count DESC,value", (LOCAL_UPLOAD_LICENSE, UNKNOWN_LICENSE))],
+        }
         result["filters"] = filters
         return result
 
-    def patch_assets(self, ids, patch, add_tags):
+    def patch_assets(self, ids, patch):
         updated = 0
         with self.conn:
             for asset_id in dict.fromkeys(ids):
-                row = self.read("SELECT tags,card_stats FROM assets WHERE id=?", (asset_id,)).fetchone()
+                row = self.read("SELECT card_stats FROM assets WHERE id=?", (asset_id,)).fetchone()
                 if row is None:
                     continue
                 changes = patch.copy()
-                if "tags" in patch or add_tags:
-                    tags = changes.get("tags", json.loads(row["tags"]))
-                    changes["tags"] = encode(list(dict.fromkeys(tags + add_tags)))
                 if "card_stats" in changes:
                     merged_stats = normalize_card_stats(row["card_stats"])
                     incoming = changes["card_stats"]
@@ -239,11 +239,9 @@ class Database:
     def add_asset(self, asset_id, metrics, candidate, metadata=None):
         fields = {
             "id": asset_id, "sha256": metrics["sha256"], "title": candidate["title"] or asset_id,
-            "breed": candidate["breed"], "color": candidate["color"], "pose": candidate["pose"],
-            "tags": candidate["tags"], "measurements": encode(metrics), "created_at": now(),
+            "breed": candidate["breed"], "measurements": encode(metrics), "created_at": now(),
         }
         fields.update(metadata or {})
-        fields["tags"] = encode(fields["tags"])
         if "card_stats" in fields:
             fields["card_stats"] = encode(compact_card_stats(fields["card_stats"]))
         placeholders = ",".join("?" for _ in fields)

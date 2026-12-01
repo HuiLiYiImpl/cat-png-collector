@@ -23,7 +23,6 @@ from backend.services.validator import InvalidImage
 logger = logging.getLogger(__name__)
 MEDIA_DIRS = ("originals", "processed", "thumbnails")
 mimetypes.add_type("image/webp", ".webp")
-Tag = Annotated[str, Field(max_length=80)]
 ArtStyle = Literal["cutout", "full_art"]
 CardStatValue = Annotated[int, Field(strict=True, ge=0, le=100)]
 
@@ -43,22 +42,15 @@ class AssetPatch(BaseModel):
     rating: int | None = Field(default=None, ge=0, le=5, validation_alias=AliasChoices("rating", "stars"))
     name: str | None = Field(default=None, max_length=200)
     breed: str | None = Field(default=None, max_length=120)
-    color: str | None = Field(default=None, max_length=120)
-    pose: str | None = Field(default=None, max_length=120)
-    rarity: str | None = Field(default=None, max_length=60)
     card_title: str | None = Field(default=None, max_length=60, validation_alias=AliasChoices("card_title", "cardTitle"))
     card_desc: str | None = Field(default=None, max_length=300, validation_alias=AliasChoices("card_desc", "cardDesc"))
     card_stats: CardStatsPatch | None = Field(default=None, validation_alias=AliasChoices("card_stats", "cardStats"))
-    tags: list[Tag] | None = Field(default=None, max_length=100)
-    notes: str | None = Field(default=None, max_length=5000)
 
     def changes(self):
         changes = self.model_dump(exclude_unset=True, exclude_none=True)
         for key, value in changes.items():
             if isinstance(value, str):
                 changes[key] = value.strip()
-        if "rarity" in self.model_fields_set:
-            changes["rarity"] = (self.rarity or "").strip() or None
         if "card_title" in self.model_fields_set:
             changes["card_title"] = (self.card_title or "").strip()
         if "card_desc" in self.model_fields_set:
@@ -67,8 +59,6 @@ class AssetPatch(BaseModel):
             changes["card_stats"] = (
                 None if self.card_stats is None else self.card_stats.model_dump(exclude_unset=True)
             )
-        if "tags" in changes:
-            changes["tags"] = clean_list(changes["tags"])
         return changes
 
 
@@ -79,7 +69,6 @@ class ImportMetadata(AssetPatch):
 class BatchPatch(BaseModel):
     ids: list[str] = Field(min_length=1, max_length=10000)
     patch: AssetPatch = Field(default_factory=AssetPatch)
-    add_tags: list[Tag] = Field(default_factory=list, max_length=100)
 
 
 class TaskInput(BaseModel):
@@ -150,8 +139,8 @@ async def overview(request: Request):
 
 @app.get("/api/assets")
 async def assets(
-    request: Request, view: str = "all", source: str = "", breed: str = "", color: str = "",
-    pose: str = "", q: Annotated[str, Query(max_length=300)] = "", grade: str = "", group: str = "",
+    request: Request, view: str = "all", source: str = "", breed: str = "",
+    q: Annotated[str, Query(max_length=300)] = "", grade: str = "", group: str = "",
     sort: str = "newest", limit: Annotated[int, Query(ge=1, le=1000)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
     stars: Annotated[int | None, Query(ge=0, le=5)] = None,
@@ -159,7 +148,7 @@ async def assets(
 ):
     if view not in VIEWS or sort not in SORTS:
         raise HTTPException(422, "未知的素材分类或排序方式。")
-    return request.app.state.db.assets(view=view, source=source, breed=breed, color=color, pose=pose,
+    return request.app.state.db.assets(view=view, source=source, breed=breed,
                                         q=q, grade=grade, group=group, sort=sort, limit=limit, offset=offset,
                                         stars=stars, art_style=art_style)
 
@@ -167,15 +156,14 @@ async def assets(
 @app.patch("/api/assets/{asset_id}")
 async def patch_asset(request: Request, asset_id: str, payload: AssetPatch):
     db = request.app.state.db
-    if not db.patch_assets([asset_id], payload.changes(), []):
+    if not db.patch_assets([asset_id], payload.changes()):
         raise HTTPException(404, "素材不存在。")
     return db.asset(asset_id)
 
 
 @app.post("/api/assets/batch")
 async def patch_batch(request: Request, payload: BatchPatch):
-    return {"updated": request.app.state.db.patch_assets(
-        payload.ids, payload.patch.changes(), clean_list(payload.add_tags))}
+    return {"updated": request.app.state.db.patch_assets(payload.ids, payload.patch.changes())}
 
 
 @app.post("/api/import")

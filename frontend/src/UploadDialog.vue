@@ -2,17 +2,16 @@
 import { reactive, shallowRef } from 'vue'
 import { ArrowUpFromLine, Dices } from 'lucide-vue-next'
 import DialogShell from './DialogShell.vue'
-import { cardPresetForRating, cardStatFields, parseStatInput, splitTags } from './api'
+import { cardPresetForRating, cardStatFields, parseStatInput } from './api'
 
 defineProps({ busy: Boolean })
 const emit = defineEmits(['close', 'upload'])
 const files = shallowRef([])
 const draft = reactive({
   name: '', artStyle: 'cutout', rating: 0, status: 'pending',
-  breed: '', color: '', pose: '',
+  breed: '',
   card_title: '', card_desc: '',
   stats: { cuteness: '', clinginess: '', appetite: '', chaos: '' },
-  tags: '', notes: '',
 })
 
 function prefillCardProfile() {
@@ -23,7 +22,7 @@ function prefillCardProfile() {
 }
 
 function submit() {
-  const { name, tags, stats, ...metadata } = draft
+  const { name, stats, ...metadata } = draft
   if (files.value.length === 1 && name.trim()) metadata.name = name.trim()
   const cardStats = {}
   for (const { key } of cardStatFields) {
@@ -31,7 +30,7 @@ function submit() {
     if (parsed !== null) cardStats[key] = parsed
   }
   if (Object.keys(cardStats).length) metadata.card_stats = cardStats
-  emit('upload', files.value, { ...metadata, tags: splitTags(tags) })
+  emit('upload', files.value, metadata)
 }
 </script>
 
@@ -66,12 +65,10 @@ function submit() {
       </div>
       <p v-if="draft.status === 'selected' && draft.rating === 0">直接通过后，补评星级即可进入抽卡池。</p>
       <div class="form-two-col upload-fields">
-        <label v-if="files.length <= 1">素材名称
+        <label v-if="files.length <= 1">猫咪名称
           <input v-model="draft.name" maxlength="200" placeholder="默认使用文件名" :disabled="busy" />
         </label>
         <label>猫咪品种<input v-model="draft.breed" maxlength="120" :disabled="busy" /></label>
-        <label>毛色<input v-model="draft.color" maxlength="120" :disabled="busy" /></label>
-        <label>姿态<input v-model="draft.pose" maxlength="120" :disabled="busy" /></label>
       </div>
       <div class="card-profile-box">
         <div class="card-profile-head">
@@ -87,8 +84,6 @@ function submit() {
           </label>
         </div>
       </div>
-      <label>自定义标签<input v-model="draft.tags" placeholder="用逗号分隔" :disabled="busy" /></label>
-      <label>内部备注<textarea v-model="draft.notes" rows="2" maxlength="5000" placeholder="仅后台管理可见" :disabled="busy" /></label>
       <p v-if="files.length">重复图片会合并到已有素材，并保留已有星级和标注。</p>
       <footer class="dialog-actions">
         <button type="button" class="btn" :disabled="busy" @click="emit('close')">取消</button>

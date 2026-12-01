@@ -1,16 +1,15 @@
 <script setup>
 import { computed, reactive, watch } from 'vue'
 import { Check, CircleHelp, Dices, ExternalLink, Focus, Heart, Image, Layers, Maximize, PanelRightClose, PictureInPicture2, RotateCcw, ScanLine, Star, X } from 'lucide-vue-next'
-import { bytes, cardPresetForRating, cardStatFields, date, media, number, parseStatInput, percent, sourceLabel, splitTags, statusLabels, suitabilityTags, title } from './api'
+import { bytes, cardPresetForRating, cardStatFields, date, media, number, parseStatInput, percent, sourceLabel, statusLabels, title } from './api'
 
 const props = defineProps({ asset: Object, background: String, custom: String })
 const emit = defineEmits(['close', 'patch', 'review', 'card', 'group'])
 const alpha = reactive({ enabled: false })
 const draft = reactive({
-  name: '', breed: '', color: '', pose: '', rarity: '',
+  name: '', breed: '',
   card_title: '', card_desc: '',
   stats: { cuteness: '', clinginess: '', appetite: '', chaos: '' },
-  tags: '', notes: '',
 })
 
 function statText(asset, key) {
@@ -20,10 +19,10 @@ function statText(asset, key) {
 
 watch(() => props.asset?.id, () => { alpha.enabled = false })
 watch(() => props.asset, (asset, old) => {
-  for (const key of ['name', 'breed', 'color', 'pose', 'rarity', 'card_title', 'card_desc', 'tags', 'notes']) {
-    const previous = key === 'tags' ? (old?.tags || []).join(', ') : (old?.[key] || '')
+  for (const key of ['name', 'breed', 'card_title', 'card_desc']) {
+    const previous = old?.[key] || ''
     if (asset?.id !== old?.id || draft[key] === previous) {
-      draft[key] = key === 'tags' ? (asset?.tags || []).join(', ') : (asset?.[key] || '')
+      draft[key] = asset?.[key] || ''
     }
   }
   for (const { key } of cardStatFields) {
@@ -35,10 +34,6 @@ watch(() => props.asset, (asset, old) => {
 }, { immediate: true })
 
 const previewPath = computed(() => alpha.enabled ? props.asset?.alpha_path : props.asset?.thumbnail_path)
-const draftTags = computed(() => splitTags(draft.tags))
-function toggleTag(tag) {
-  draft.tags = (draftTags.value.includes(tag) ? draftTags.value.filter((value) => value !== tag) : [...draftTags.value, tag]).join(', ')
-}
 
 function prefillCardProfile() {
   const preset = cardPresetForRating(props.asset?.rating || 0)
@@ -61,19 +56,14 @@ function save() {
   const patch = {
     name: draft.name.trim(),
     breed: draft.breed.trim(),
-    color: draft.color.trim(),
-    pose: draft.pose.trim(),
-    rarity: draft.rarity.trim() || null,
     card_title: draft.card_title.trim(),
     card_desc: draft.card_desc.trim(),
     card_stats: nextStats,
-    tags: draftTags.value,
-    notes: draft.notes.trim(),
   }
   for (const key of Object.keys(patch)) {
     const currentVal = key === 'card_stats'
       ? Object.fromEntries(cardStatFields.map(({ key: statKey }) => [statKey, props.asset?.card_stats?.[statKey] ?? null]))
-      : (props.asset?.[key] ?? (key === 'rarity' ? null : ''))
+      : (props.asset?.[key] ?? '')
     if (JSON.stringify(patch[key]) === JSON.stringify(currentVal)) delete patch[key]
   }
   if (Object.keys(patch).length) emit('patch', props.asset, patch, true)
@@ -150,10 +140,11 @@ function save() {
         </div>
       </section>
       <form class="inspector-section metadata-form" @submit.prevent="save">
-        <h3>人工标注</h3>
-        <label>素材名称<input v-model="draft.name" maxlength="200" /></label>
-        <div class="form-two-col"><label>品种<input v-model="draft.breed" maxlength="120" /></label><label>毛色<input v-model="draft.color" maxlength="120" /></label></div>
-        <div class="form-two-col"><label>姿态<input v-model="draft.pose" maxlength="120" /></label><label>稀有度备注<input v-model="draft.rarity" maxlength="60" placeholder="仅供标注" /></label></div>
+        <h3>卡面信息</h3>
+        <div class="form-two-col">
+          <label>猫咪名称<input v-model="draft.name" maxlength="200" /></label>
+          <label>品种<input v-model="draft.breed" maxlength="120" /></label>
+        </div>
         <div class="card-profile-box">
           <div class="card-profile-head">
             <span>卡面设定（抽卡端实时同步）</span>
@@ -171,12 +162,7 @@ function save() {
             </label>
           </div>
         </div>
-        <label>自定义标签<textarea v-model="draft.tags" rows="2" placeholder="用逗号或换行分隔" /></label>
-        <div class="tag-options">
-          <button v-for="tag in suitabilityTags" :key="tag" type="button" class="tag-option" :class="{chosen: draftTags.includes(tag)}" :aria-pressed="draftTags.includes(tag)" @click="toggleTag(tag)">{{ tag }}</button>
-        </div>
-        <label>内部备注<textarea v-model="draft.notes" rows="3" maxlength="5000" placeholder="仅后台管理可见，不会显示到卡面" /></label>
-        <button class="btn primary" type="submit">保存标注</button>
+        <button class="btn primary" type="submit">保存卡面信息</button>
       </form>
     </div>
   </aside>

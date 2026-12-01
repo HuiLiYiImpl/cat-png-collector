@@ -18,8 +18,6 @@ class Candidate:
     license_url: str = ""
     tags: list[str] = field(default_factory=list)
     breed: str = ""
-    color: str = ""
-    pose: str = ""
     width: int = 0
     height: int = 0
 
@@ -58,8 +56,6 @@ BREEDS = (
     "norwegian forest", "munchkin", "scottish fold", "abyssinian", "oriental shorthair", "siberian",
     "turkish van", "toyger", "snowshoe", "exotic shorthair",
 )
-COLORS = ("golden shaded", "silver shaded", "black and white", "tortoiseshell", "calico", "tuxedo", "orange", "black", "white", "gray", "tabby")
-POSES = ("reaching paw", "sitting", "standing", "sleeping", "lying", "stretching", "jumping", "walking", "running")
 
 
 def normalize_terms(value: str) -> str:
@@ -96,11 +92,8 @@ def keyword_score(title: str, keywords: list[str]) -> int:
 
 def apply_tags(candidate: Candidate) -> Candidate:
     text = " " + re.sub(r"[^a-z0-9]+", " ", " ".join([candidate.title, *candidate.tags]).casefold()) + " "
-    text = text.replace(" grey ", " gray ").replace(" ginger ", " orange ").replace(" laying ", " lying ")
-    text = text.replace(" mainecoon ", " maine coon ").replace(" black white ", " black and white ")
+    text = text.replace(" mainecoon ", " maine coon ")
     candidate.breed = next((item for item in BREEDS if f" {item} " in text), "")
-    candidate.color = next((item for item in COLORS if f" {item} " in text), "")
-    candidate.pose = next((item for item in POSES if f" {item} " in text), "")
     return candidate
 
 

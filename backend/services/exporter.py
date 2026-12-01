@@ -82,9 +82,9 @@ def export_selected(assets: list[dict], storage_path: Path) -> Path:
                     "id": asset_id,
                     "name": asset.get("name") or "",
                     "breed": asset.get("breed") or "",
-                    "color": asset.get("color") or "",
-                    "pose": asset.get("pose") or "",
-                    "rarity": asset.get("rarity"),
+                    "cardTitle": asset.get("card_title") or "",
+                    "cardDesc": asset.get("card_desc") or "",
+                    "cardStats": {k: v for k, v in (asset.get("card_stats") or {}).items() if v is not None},
                     "image": png,
                     "webp": webp,
                     "thumbnail": thumbnail,
@@ -93,8 +93,6 @@ def export_selected(assets: list[dict], storage_path: Path) -> Path:
                     "rating": asset.get("rating") or 0,
                     "artStyle": asset["artStyle"],
                     "hasAlpha": asset["hasAlpha"],
-                    "tags": asset.get("tags") or [],
-                    "notes": asset.get("notes") or "",
                     "source": sources[0],
                 })
                 credits.append({"id": asset_id, "sources": sources})

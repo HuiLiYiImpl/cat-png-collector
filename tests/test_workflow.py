@@ -107,7 +107,6 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(client.get(f"{base}/pool", headers={"Authorization": "Bearer invalid"}).status_code, 401)
         self.assertEqual(client.post(f"{base}/draw", json={"slots": [None]}).status_code, 401)
         self.assertEqual(client.get(thumbnail).status_code, 401)
-        self.assertEqual(client.patch(f"/api/assets/{reference_id}", json={"rarity": "rare"}).status_code, 200)
 
         def draw(slots, **filters):
             return client.post(f"{base}/draw", headers=headers, json={"slots": slots, **filters})
@@ -134,7 +133,7 @@ class WorkflowTest(unittest.TestCase):
 
         self.assertLess(reference["width"], hires["width"])
         self.assertEqual((reference["grade"], hires["grade"]), ("C", "A"))
-        self.assertEqual(client.patch(f"/api/assets/{hires_id}", json={"rating": 1, "rarity": "UR"}).status_code, 200)
+        self.assertEqual(client.patch(f"/api/assets/{hires_id}", json={"rating": 1}).status_code, 200)
         pool = client.get(f"{base}/pool", headers=headers)
         self.assertEqual(pool.json(), {
             "total": 2, "stars": [{"stars": 1, "count": 1}, {"stars": 5, "count": 1}],
@@ -269,21 +268,22 @@ class WorkflowTest(unittest.TestCase):
 
             picked = client.patch(f"/api/assets/{reference['id']}", json={
                 "status": "selected", "favorite": True, "rating": 5, "name": "示例",
-                "breed": "布偶", "color": "橘色", "pose": "坐姿", "tags": ["毛发精细"],
-                "rarity": "rare", "notes": "测试备注",
+                "breed": "布偶", "card_title": "布偶圣王", "card_desc": "蓬松温柔的示范小猫",
+                "card_stats": {"cuteness": 95, "appetite": 80},
             }).json()
             self.assertEqual(picked["rating"], 5)
-            self.assertIsNone(client.patch(f"/api/assets/{reference['id']}", json={"rarity": None}).json()["rarity"])
+            for removed in ("color", "pose", "rarity", "tags", "notes"):
+                self.assertNotIn(removed, picked)
             self.assertEqual(client.patch(f"/api/assets/{reference['id']}", json={"rating": 6}).status_code, 422)
             self.assertEqual(client.post("/api/assets/batch", json={
-                "ids": [reference["id"], hires["id"]], "add_tags": ["适合破框效果", "适合破框效果"],
+                "ids": [reference["id"], hires["id"]], "patch": {"favorite": True},
             }).json(), {"updated": 2})
-            self.assertEqual(client.patch(f"/api/assets/{hires['id']}", json={"status": "rejected"}).status_code, 200)
+            self.assertEqual(client.patch(f"/api/assets/{hires['id']}", json={"status": "rejected", "favorite": False}).status_code, 200)
             self.assertEqual(client.get("/api/assets", params={"view": "rejected"}).json()["total"], 1)
             self.assertEqual(client.get(f"/media/{hires['original_path']}").content, high_resolution)
             self.assertEqual(client.patch(f"/api/assets/{hires['id']}", json={"status": "selected"}).status_code, 200)
             visible = client.get("/api/assets", params={
-                "view": "favorites", "source": "local", "breed": "布偶", "color": "橘色", "pose": "坐姿", "q": "示例 毛发",
+                "view": "favorites", "source": "local", "breed": "布偶", "q": "示例 布偶圣王",
             }).json()
             self.assertEqual([item["id"] for item in visible["items"]], [reference["id"]])
             self.assertEqual(client.get("/api/assets", params={"view": "hd", "grade": "A"}).json()["total"], 1)
@@ -328,9 +328,9 @@ class WorkflowTest(unittest.TestCase):
             self.assertTrue((self.data / "cats.db").is_file())
             selected = client.get("/api/assets", params={"view": "selected", "sort": "rating"}).json()["items"]
             self.assertEqual([asset["id"] for asset in selected], [reference["id"], hires["id"]])
-            self.assertEqual(selected[0]["tags"], ["毛发精细", "适合破框效果"])
-            self.assertEqual(selected[0]["notes"], "测试备注")
-            self.assertEqual(selected[0]["rarity"], "rare")
+            self.assertEqual(selected[0]["card_title"], "布偶圣王")
+            self.assertEqual(selected[0]["card_desc"], "蓬松温柔的示范小猫")
+            self.assertEqual(selected[0]["card_stats"], {"cuteness": 95, "clinginess": None, "appetite": 80, "chaos": None})
             self.assertEqual(client.get(f"/api/tasks/{task_id}").json()["status"], "completed")
             self.assertFalse(client.get("/api/sources").json()[0]["enabled"])
 
@@ -505,6 +505,16 @@ class WorkflowTest(unittest.TestCase):
             self.assertEqual(item["cardTitle"], "雪域猫神")
             self.assertEqual(item["cardDesc"], "高冷的黑白猫神，专挑沙发顶俯瞰众生")
             self.assertEqual(item["cardStats"], {"cuteness": 99, "clinginess": 88})
+            for removed in ("color", "pose", "tags", "notes"):
+                self.assertNotIn(removed, item)
+
+            # Verify legacy SQLite columns (color/pose/notes/rarity/tags) are dropped cleanly on startup migration
+            with closing(sqlite3.connect(self.data / "cats.db")) as conn:
+                cols = {row[1] for row in conn.execute("PRAGMA table_info(assets)")}
+                for removed in ("color", "pose", "notes", "rarity", "tags"):
+                    self.assertNotIn(removed, cols)
+                for kept in ("card_title", "card_desc", "card_stats"):
+                    self.assertIn(kept, cols)
 
             # /integration/v1/availability preserves exact legacy payload when include_profiles is omitted
             avail_plain = client.post(

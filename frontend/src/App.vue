@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import {
-  Activity, Archive, ArrowDownToLine, ArrowUpFromLine, Camera, Check, ChevronDown, CircleAlert, CircleCheck, Clock3, Disc3, Download,
+  Activity, Archive, ArrowDownToLine, ArrowUpFromLine, Check, ChevronDown, CircleAlert, CircleCheck, Clock3, Download,
   Frame, FolderOpen, Globe, Grid2x2, HardDrive, Heart, Images, Layers, ListFilter, Maximize, Menu, Minus, PanelRightOpen, Pause,
   PawPrint, Play, Plus, RotateCcw, Scan, Search, SquareDashed, X,
 } from 'lucide-vue-next'
@@ -12,17 +12,17 @@ import DialogShell from './DialogShell.vue'
 import ReviewDialog from './ReviewDialog.vue'
 import TaskDialog from './TaskDialog.vue'
 import UploadDialog from './UploadDialog.vue'
-import { appUrl, backgrounds, bytes, number, request, sourceLabel, splitTags } from './api'
+import { appUrl, backgrounds, bytes, number, request, sourceLabel } from './api'
 
 const views = [
   ['all', '全部素材', Images, 'total'], ['pending', '待审核', Clock3, 'pending'], ['selected', '已选中', CircleCheck, 'selected'],
   ['favorites', '已收藏', Heart, 'favorites'], ['rejected', '已淘汰', Archive, 'rejected'],
   ['duplicates', '疑似重复', Layers, 'duplicates'], ['anomalies', '透明异常', Scan, 'anomalies'], ['hd', '高清素材', Frame, 'hd'],
 ]
-const sidebarFilters = [['sources', 'source', '素材来源', Globe], ['breeds', 'breed', '猫咪品种', PawPrint], ['colors', 'color', '猫咪毛色', Disc3], ['poses', 'pose', '猫咪姿态', Camera]]
+const sidebarFilters = [['sources', 'source', '素材来源', Globe], ['breeds', 'breed', '猫咪品种', PawPrint]]
 const stats = [['素材总数', 'total'], ['已下载', 'downloaded'], ['待审核', 'pending'], ['已选中', 'selected'], ['已淘汰', 'rejected'], ['重复图片', 'duplicates'], ['磁盘占用', 'disk_bytes']]
 const view = ref('all')
-const filters = reactive({ source: '', breed: '', color: '', pose: '', grade: '', group: '', sort: 'newest' })
+const filters = reactive({ source: '', breed: '', grade: '', group: '', sort: 'newest' })
 const search = ref('')
 const queryText = ref('')
 const data = shallowRef([])
@@ -54,7 +54,6 @@ const taskProgress = ref(false)
 const sources = shallowRef([])
 const config = shallowRef({ keywords: [], limit: 300 })
 const licenses = ref([])
-const batchTags = ref('')
 const undo = shallowRef(null)
 const importReport = ref(null)
 const chunk = 160
@@ -68,7 +67,7 @@ function preference(key, fallback) {
 const background = ref(preference('background', 'checker'))
 const custom = ref(preference('custom', '#768573'))
 const size = ref(preference('size', 194))
-const navExpanded = reactive({ sources: true, breeds: false, colors: false, poses: false })
+const navExpanded = reactive({ sources: true, breeds: false })
 for (const [key, value] of [['background', background], ['custom', custom], ['size', size]]) {
   watch(value, (next) => { try { localStorage.setItem(`cat-png:${key}`, JSON.stringify(next)) } catch { /* storage unavailable */ } })
 }
@@ -163,7 +162,7 @@ function selectFilter(key, value) {
 }
 function groupView(group) {
   selectView('duplicates')
-  filters.source = filters.breed = filters.color = filters.pose = filters.grade = ''
+  filters.source = filters.breed = filters.grade = ''
   search.value = queryText.value = ''
   filters.group = group
   filters.sort = 'quality'
@@ -213,8 +212,8 @@ async function patch(asset, changes, acknowledge = false, record = true) {
     const saved = await request(`/api/assets/${encodeURIComponent(asset.id)}`, { method: 'PATCH', body: changes })
     if (record) undo.value = { id: asset.id, previous }
     replaceAsset(saved)
-    if (acknowledge) flash('标注已保存')
-    if (Object.keys(changes).some((key) => ['status', 'favorite', 'breed', 'color', 'pose', 'name', 'tags', 'rating'].includes(key))) await refresh()
+    if (acknowledge) flash('卡面信息已保存')
+    if (Object.keys(changes).some((key) => ['status', 'favorite', 'breed', 'name', 'rating'].includes(key))) await refresh()
     return saved
   } catch (problem) { failure(problem); return null } finally { patchBusy.value = false }
 }
@@ -230,11 +229,11 @@ async function undoPatch() {
   flash('已撤销上一次操作')
 }
 function favorite(asset) { patch(asset, { favorite: !asset.favorite }) }
-async function batch(changes, additions = []) {
+async function batch(changes) {
   if (busy.value || !selected.value.size) return
   busy.value = true
   try {
-    const { updated } = await request('/api/assets/batch', { method: 'POST', body: { ids: [...selected.value], patch: changes, add_tags: additions } })
+    const { updated } = await request('/api/assets/batch', { method: 'POST', body: { ids: [...selected.value], patch: changes } })
     popup.value = ''
     selected.value = new Set()
     await refresh()
@@ -461,7 +460,6 @@ onBeforeUnmount(() => {
           <button class="btn" :disabled="busy" @click="batch({ favorite: true })"><Heart :size="14" /> 批量收藏</button>
           <button class="btn" :disabled="busy" @click="batch({ status: 'selected' })"><Check :size="14" /> 批量选中</button>
           <button class="btn" :disabled="busy" @click="batch({ status: 'rejected' })"><Archive :size="14" /> 批量淘汰</button>
-          <button class="btn" :disabled="busy" @click="batchTags = ''; popup = 'batch'">添加标签</button>
           <button class="icon-btn" aria-label="清除批量选择" @click="selected = new Set()"><X :size="16" /></button>
         </div>
         <div v-if="error" class="load-error"><CircleAlert :size="25" /><h2>无法读取素材</h2><p>{{ error }}</p><button class="btn" @click="refresh()"><RotateCcw :size="15" /> 重试</button></div>
@@ -484,12 +482,8 @@ onBeforeUnmount(() => {
       @close="popup = ''" @start="startTask" @action="taskAction" @source="switchSource" @select="taskId = $event" />
     <ReviewDialog v-if="review && reviewAsset" :asset="reviewAsset" :background="background" :custom="custom" :index="review.index" :total="review.total" :single="review.single" :initial-alpha="review.initialAlpha" :busy="patchBusy || review.fetching" :can-undo="!!undo"
       @close="closeReview" @step="!patchBusy && stepReview($event)" @patch="reviewPatch" @background="cycleBackground" @undo="undoPatch" />
-    <CardDialog v-if="composed" :asset="composed" @close="composed = null" @tags="async (asset, tags) => { if (await patch(asset, { tags }, true)) composed = null }" />
+    <CardDialog v-if="composed" :asset="composed" @close="composed = null" />
 
-    <DialogShell v-if="popup === 'batch'" title="批量添加标签" kind="compact-dialog" @close="popup = ''"><form class="dialog-form" @submit.prevent="batch({}, splitTags(batchTags))">
-      <p>为已框选的 {{ number(selected.size) }} 张素材添加标签。</p><label>新标签<textarea v-model="batchTags" rows="4" placeholder="用逗号或换行分隔" /></label>
-      <footer class="dialog-actions"><button type="button" class="btn" @click="popup = ''">取消</button><button class="btn primary" :disabled="busy || !splitTags(batchTags).length">添加标签</button></footer>
-    </form></DialogShell>
     <DialogShell v-if="popup === 'export'" title="导出已选素材" kind="compact-dialog" @close="popup = ''"><form class="dialog-form" @submit.prevent="exportZip">
       <p>从 {{ number(overview.selected) }} 张已选素材中导出 PNG、WebP、缩略图、授权记录和总览图。</p>
       <fieldset><legend>按授权过滤</legend><p class="muted">留空可导出全部已选素材。请按用途选择授权。</p><label v-for="{ value, count } in overview.filters?.licenses || []" :key="value" class="checkbox-label"><input v-model="licenses" type="checkbox" :value="value" /> {{ value || '授权未核实' }} <small>{{ number(count) }}</small></label></fieldset>

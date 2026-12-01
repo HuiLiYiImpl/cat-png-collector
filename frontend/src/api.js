@@ -34,7 +34,6 @@ export const backgrounds = [
   { id: 'ivory', label: '米白', color: '#f2e9d7' },
   { id: 'custom', label: '自定义背景颜色', color: '#768573' },
 ]
-export const suitabilityTags = ['适合普通卡', '适合高稀有度卡', '适合破框效果', '适合动态视差', '毛发精细', '姿态优秀', '表情有趣']
 export const cardStatFields = [
   { key: 'cuteness', label: '可爱' },
   { key: 'clinginess', label: '粘人' },

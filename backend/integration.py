@@ -137,12 +137,9 @@ def draw_item(asset):
         "artStyle": asset["artStyle"],
         "hasAlpha": asset["hasAlpha"],
         "breed": asset["breed"],
-        "color": asset["color"],
-        "pose": asset["pose"],
         "cardTitle": asset.get("card_title") or "",
         "cardDesc": asset.get("card_desc") or "",
         "cardStats": compact_stats(asset),
-        "tags": asset["tags"],
         "width": asset.get("processed_width", asset["width"]),
         "height": asset.get("processed_height", asset["height"]),
         "images": {variant: {"path": f"assets/{asset_id}/{variant}", "mime_type": mime_type}

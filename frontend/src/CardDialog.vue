@@ -1,16 +1,15 @@
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive } from 'vue'
 import { RotateCcw } from 'lucide-vue-next'
 import DialogShell from './DialogShell.vue'
-import { media, suitabilityTags, title } from './api'
+import { media, title } from './api'
 
 const props = defineProps({ asset: Object })
-const emit = defineEmits(['close', 'tags'])
+const emit = defineEmits(['close'])
 const defaults = { ratio: '3/4', scale: 108, x: 0, y: 3, color: '#24354e', safe: true, breakout: true, parallax: true }
 const settings = reactive({ ...defaults })
 const pointer = reactive({ x: 0, y: 0 })
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
-const tags = ref(new Set(props.asset.tags || []))
 const stage = computed(() => ({
   '--card-ratio': settings.ratio,
   '--card-color': settings.color,
@@ -28,10 +27,6 @@ function move(event) {
   pointer.y = ((event.clientY - rect.y) / rect.height - 0.5) * 2
 }
 function resetPointer() { Object.assign(pointer, { x: 0, y: 0 }) }
-function toggle(tag) {
-  if (tags.value.has(tag)) tags.value.delete(tag)
-  else tags.value.add(tag)
-}
 </script>
 
 <template>
@@ -46,6 +41,8 @@ function toggle(tag) {
       </div>
       <div class="composition-settings">
         <h3>{{ title(asset) }}</h3>
+        <p v-if="asset.card_title" class="muted">♥ {{ asset.card_title }}</p>
+        <p v-if="asset.card_desc" class="muted">{{ asset.card_desc }}</p>
         <div class="control-row"><label for="card-ratio">卡面比例</label><select id="card-ratio" v-model="settings.ratio"><option value="3/4">3:4</option><option value="5/7">5:7</option></select></div>
         <div class="control-row"><label for="card-color">背景颜色</label><input id="card-color" v-model="settings.color" type="color" /></div>
         <label>主体大小 <output>{{ settings.scale }}%</output><input v-model.number="settings.scale" type="range" min="30" max="180" /></label>
@@ -55,11 +52,6 @@ function toggle(tag) {
         <label class="checkbox-label"><input v-model="settings.breakout" type="checkbox" /> 破框预览</label>
         <label class="checkbox-label"><input v-model="settings.parallax" type="checkbox" @change="resetPointer" /> 鼠标视差</label>
         <button class="btn" @click="Object.assign(settings, defaults); resetPointer()"><RotateCcw :size="15" /> 重置构图</button>
-        <h4>适用性标注</h4>
-        <div class="tag-options">
-          <button v-for="tag in suitabilityTags" :key="tag" type="button" class="tag-option" :class="{chosen: tags.has(tag)}" :aria-pressed="tags.has(tag)" @click="toggle(tag)">{{ tag }}</button>
-        </div>
-        <button class="btn primary" @click="emit('tags', asset, [...tags])">保存标注</button>
       </div>
     </div>
   </DialogShell>
